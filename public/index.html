@@ -42,7 +42,10 @@
     <label>Modalità<select id="sMode"><option value="obiettivi">Obiettivi segreti (Risiko classico)</option><option value="mondo">Conquista del mondo</option></select></label>
     <label>Squadre<select id="sTeams"><option value="0">Tutti contro tutti</option><option value="2">2 squadre</option><option value="3">3 squadre</option><option value="4">4 squadre</option><option value="6">6 squadre (coppie)</option></select></label>
     <label>Schieramento iniziale<select id="sPlace"><option value="turni">A turno, 3 armate alla volta (classico)</option><option value="simultaneo">Tutti insieme (più veloce)</option></select></label>
-    <label>Tempo per turno<select id="sTimer"><option value="0">Nessun limite</option><option value="60">1 minuto</option><option value="120">2 minuti</option><option value="180">3 minuti</option><option value="300">5 minuti</option></select></label>
+    <div class="muted" style="margin-top:4px">Meno attese ⚡</div>
+    <label class="check"><input type="checkbox" id="sSim"><span>Rinforzi simultanei<small>A inizio giro tutti schierano insieme, poi si attacca a turno. Consigliato da 6 giocatori in su.</small></span></label>
+    <label class="check" id="lteamturns"><input type="checkbox" id="sTeamTurns"><span>Turni di squadra simultanei<small>I compagni giocano il turno tutti insieme: con 3 squadre un giro dura 3 turni invece di 12.</small></span></label>
+    <label>Tempo per turno<select id="sTimer"><option value="0">Nessun limite</option><option value="60">1 minuto</option><option value="90">1 minuto e mezzo</option><option value="120">2 minuti</option><option value="180">3 minuti</option><option value="300">5 minuti</option></select></label>
     <div class="muted" style="margin-top:4px">Regole della casa</div>
     <label class="check"><input type="checkbox" id="sDef"><span>Il difensore sceglie i dadi<small>Come al tavolo: 15 secondi per scegliere, poi tira il massimo</small></span></label>
     <label class="check"><input type="checkbox" id="sEsc"><span>Carte a valore crescente<small>4, 6, 8, 10, 12, 15, poi +5 a ogni tris giocato</small></span></label>
@@ -69,6 +72,7 @@
     </div>
     <div id="sidectl"><button id="zfront" title="Il mio fronte">🎯</button><button id="zin">＋</button><button id="zout">－</button><button id="zfit">🗺️</button></div>
     <div id="dice"></div>
+    <div id="news"></div>
   </div>
   <div id="panel"></div>
 </div>
@@ -81,6 +85,7 @@
 <div id="info"></div>
 <div id="defend" class="modal"><div class="box" id="defbox"></div></div>
 <div id="over" class="modal"><div class="box" id="overbox"></div></div>
+<div id="recap" class="modal"><div class="box" id="recapbox"></div></div>
 <div id="tutorial" class="modal"><div class="box" id="tutbox"></div></div>
 <div id="toast"></div>
 

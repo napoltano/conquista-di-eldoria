@@ -73,29 +73,55 @@ function notify(room, playerId, body) {
   webpush.sendNotification(sub, JSON.stringify({ title: 'Conquista di Eldoria', body, url: '/?r=' + room.code, tag: 'eld-' + room.code }))
     .catch(e => { if (e.statusCode === 404 || e.statusCode === 410) { delete room.subs[playerId]; scheduleSave(room.code); } });
 }
-function whoMustAct(g) {
-  if (['lobby', 'over'].includes(g.phase)) return null;
-  if (g.phase === 'defend' && g.pendingAttack) return { i: g.pendingAttack.defender, why: 'defend' };
-  if (g.phase === 'setup' && g.settings.placement === 'simultaneo') return { i: -1, why: 'setup' };
-  return { i: g.current, why: g.phase === 'setup' ? 'setup' : 'turn' };
+// chi deve agire adesso: [{ i, why, key }]
+function mustAct(g) {
+  if (['lobby', 'over'].includes(g.phase)) return [];
+  const out = [];
+  for (const pa of g.pendingAttacks || []) out.push({ i: pa.defender, why: 'defend', key: 'd' + pa.id, pa });
+  if (g.phase === 'setup') {
+    if (g.settings.placement === 'simultaneo') g.players.forEach((p, i) => !g.setupReady[i] && out.push({ i, why: 'setupAll', key: 'setup' }));
+    else out.push({ i: g.current, why: 'setup', key: 'setup:' + g.current + ':' + g.pending[g.current] });
+  } else if (g.phase === 'muster') {
+    Object.entries(g.muster || {}).forEach(([k, m]) => !m.ready && out.push({ i: +k, why: 'muster', key: 'm' + g.turnNo }));
+  } else if (g.phase === 'turn') {
+    for (const i of g.active) if (g.isActive(i)) out.push({ i, why: 'turn', key: `t${g.turnNo}:${g.unitIdx}` });
+  }
+  return out;
 }
 function pushIfNeeded(room) {
   const g = room.game;
-  const w = whoMustAct(g);
-  const key = w ? `${w.i}:${w.why}:${g.turnNo}:${w.why === 'defend' ? g.pendingAttack.at : ''}` : null;
-  if (key === room.lastActor) return;
-  room.lastActor = key;
-  if (!w) {
-    if (g.phase === 'over') g.players.forEach(p => !p.bot && notify(room, p.id, `La partita ${room.code} è finita: ${g.players[g.winner]?.name} ha vinto!`));
+  room.notified ||= {};
+  if (g.phase === 'over' && !room.notified.over) {
+    room.notified.over = true;
+    g.players.forEach(p => !p.bot && notify(room, p.id, `La partita ${room.code} è finita: ${g.winnerTeam ? 'vince la Squadra ' + g.winnerTeam : g.players[g.winner]?.name + ' ha vinto'}!`));
     return;
   }
-  if (w.i === -1) { g.players.forEach(p => !p.bot && notify(room, p.id, 'La partita è iniziata: schiera le tue armate!')); return; }
-  const p = g.players[w.i];
-  if (!p || p.bot) return;
-  if (w.why === 'defend') {
-    const a = g.pendingAttack;
-    notify(room, p.id, `⚔️ ${g.players[a.attacker].name} attacca ${MAP.territories[a.to].name}! Hai 15 secondi per scegliere i dadi.`);
-  } else notify(room, p.id, w.why === 'setup' ? 'Tocca a te schierare le armate.' : `È il tuo turno! (giro ${g.turnNo})`);
+  for (const w of mustAct(g)) {
+    const p = g.players[w.i];
+    if (!p || p.bot) continue;
+    const k = p.id + ':' + w.key;
+    if (room.notified[k]) continue;
+    room.notified[k] = Date.now();
+    if (w.why === 'defend') notify(room, p.id, `⚔️ ${g.players[w.pa.attacker].name} attacca ${MAP.territories[w.pa.to].name}! Hai 15 secondi per scegliere i dadi.`);
+    else if (w.why === 'setupAll') notify(room, p.id, 'La partita è iniziata: schiera le tue armate!');
+    else if (w.why === 'setup') notify(room, p.id, 'Tocca a te schierare le armate.');
+    else if (w.why === 'muster') notify(room, p.id, `Giro ${g.turnNo}: schiera i tuoi rinforzi!`);
+    else notify(room, p.id, g.teamSim ? `Tocca alla tua squadra! (giro ${g.turnNo})` : `È il tuo turno! (giro ${g.turnNo})`);
+  }
+  // territori persi mentre non guardi (al massimo un avviso al minuto)
+  const since = room.lastConqCheck || 0;
+  room.lastConqCheck = Date.now();
+  const lost = {};
+  for (const c of g.conquests || []) if (c.at > since && g.players[c.from] && !g.players[c.from].bot) (lost[c.from] ||= []).push(c);
+  for (const [k, list] of Object.entries(lost)) {
+    const p = g.players[k]; const lk = 'lost:' + p.id;
+    if (Date.now() - (room.notified[lk] || 0) < 60000) continue;
+    room.notified[lk] = Date.now();
+    const by = g.players[list[list.length - 1].by].name;
+    notify(room, p.id, list.length === 1 ? `🏴 ${by} ti ha conquistato ${MAP.territories[list[0].t].name}!` : `🏴 Hai perso ${list.length} territori (ultimo: ${MAP.territories[list[list.length - 1].t].name}, preso da ${by}).`);
+  }
+  // pulizia
+  const keys = Object.keys(room.notified); if (keys.length > 400) room.notified = {};
 }
 
 // ---------- broadcast ----------
@@ -133,7 +159,7 @@ io.on('connection', socket => {
     const room = rooms.get(code);
     room.visible[playerId] = true;
     refreshConnected(room);
-    socket.emit('chatHistory', room.chat.slice(-60));
+    socket.emit('chatHistory', room.chat.filter(m => !m.to || m.to === playerId || m.from === playerId).slice(-80));
   }
 
   socket.on('create', ({ name } = {}, cb) => {
@@ -189,7 +215,11 @@ io.on('connection', socket => {
           break;
         case 'skip':
           if (!isHost) { r = hostOnly(); break; }
-          { const cur = g.players[g.current]; if (cur && !cur.bot) { cur.autopilot = true; g.addLog(`🤖 Il bot gioca il turno di ${cur.name}.`); g.bump(); } r = { ok: true }; }
+          {
+            const ids = g.phase === 'turn' ? g.active : [g.current];
+            for (const k of ids) { const p = g.players[k]; if (p && !p.bot && !p.connected && !p.autopilot) { p.autopilot = true; g.addLog(`🤖 Il bot gioca il turno di ${p.name}.`); } }
+            g.bump(); r = { ok: true };
+          }
           break;
         case 'rematch':
           if (!isHost || g.phase !== 'over') { r = { ok: false, error: 'Non disponibile.' }; break; }
@@ -219,11 +249,31 @@ io.on('connection', socket => {
     lastChat = now;
     const text = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
     if (!text) return;
-    const msg = { id: newId(), from: socket.data.playerId, text, t: now };
-    room.chat.push(msg); if (room.chat.length > 200) room.chat.shift();
-    io.to(room.code).emit('chat', msg);
+    const to = m.to && room.game.players.some(p => p.id === m.to && p.id !== socket.data.playerId) ? m.to : null;
+    const msg = { id: newId(), from: socket.data.playerId, text, t: now, ...(to ? { to } : {}) };
+    room.chat.push(msg); if (room.chat.length > 300) room.chat.shift();
+    if (!to) io.to(room.code).emit('chat', msg);
+    else {
+      for (const sid of io.sockets.adapter.rooms.get(room.code) || []) {
+        const s2 = io.sockets.sockets.get(sid);
+        if (s2 && (s2.data.playerId === to || s2.data.playerId === socket.data.playerId)) s2.emit('chat', msg);
+      }
+      const tp = room.game.players.find(p => p.id === to);
+      if (tp && !tp.bot) notify(room, to, `🔒 Messaggio privato da ${room.game.p(socket.data.playerId)?.name}: ${text.slice(0, 80)}`);
+    }
     reply(cb, { ok: true });
     scheduleSave(room.code);
+  });
+
+  let lastCursor = 0;
+  socket.on('cursor', (c = {}) => {
+    const room = rooms.get(socket.data.code);
+    if (!room || room.game.phase !== 'turn') return;
+    const now = Date.now(); if (now - lastCursor < 120) return; lastCursor = now;
+    const i = room.game.idx(socket.data.playerId);
+    if (!room.game.isActive(i)) return;
+    const num = v => (Number.isInteger(v) && v >= 0 && v < MAP.territories.length ? v : null);
+    socket.to(room.code).volatile.emit('cursor', { i, src: num(c.src), tgt: num(c.tgt), mode: String(c.mode || '').slice(0, 12) });
   });
 
   socket.on('visible', v => {
@@ -241,7 +291,7 @@ io.on('connection', socket => {
 
 // ---------- motore dei bot, timer e pulizia ----------
 function botDelay(a, g) {
-  if (g.phase === 'setup' && g.settings.placement === 'simultaneo') return 120;
+  if ((g.phase === 'setup' && g.settings.placement === 'simultaneo') || g.phase === 'muster') return 150;
   if (!a) return 400;
   return { attack: 650, dragon: 1400, trade: 900, reinforce: 700, placeSetup: 450, moveIn: 500, fortify: 700, endTurn: 500, endAttack: 400, defend: 300 }[a.type] || 500;
 }
@@ -249,22 +299,31 @@ function botStep(room) {
   const g = room.game;
   if (['lobby', 'over'].includes(g.phase)) return false;
   const now = Date.now();
-  // pilota automatico per chi è offline durante il proprio turno
-  const cur = g.players[g.current];
-  if (cur && !cur.bot && !cur.autopilot && !cur.connected && now - g.turnStartedAt > AUTOPILOT_MS && g.phase !== 'defend') {
-    cur.autopilot = true; g.addLog(`🤖 ${cur.name} è offline: per ora gioca il bot al suo posto.`); g.bump(); return true;
+  // pilota automatico per chi è offline quando deve agire
+  if (now - g.turnStartedAt > AUTOPILOT_MS) {
+    let changed = false;
+    for (const w of mustAct(g)) {
+      const p = g.players[w.i];
+      if (p && !p.bot && !p.autopilot && !p.connected && w.why !== 'defend') { p.autopilot = true; g.addLog(`🤖 ${p.name} è offline: per ora gioca il bot al suo posto.`); changed = true; }
+    }
+    if (changed) { g.bump(); return true; }
   }
   if (now < room.nextBotAt) return false;
-  let actors;
-  if (g.phase === 'defend') actors = g.pendingAttack && g.isAuto(g.pendingAttack.defender) ? [g.pendingAttack.defender] : [];
-  else if (g.phase === 'setup' && g.settings.placement === 'simultaneo') actors = g.players.map((_, i) => i).filter(i => g.isAuto(i) || (!g.players[i].connected && now - g.turnStartedAt > AUTOPILOT_MS));
-  else actors = g.isAuto(g.current) ? [g.current] : [];
-  for (const i of actors) {
+  const actors = [...new Set(mustAct(g).map(w => w.i))].filter(i => g.isAuto(i));
+  if (!actors.length) return false;
+  room.botRR = ((room.botRR || 0) + 1) % actors.length;
+  const order = actors.slice(room.botRR).concat(actors.slice(0, room.botRR));
+  for (const i of order) {
     const a = botAction(g, i);
     if (!a) continue;
     const r = applyAction(g, g.players[i].id, a);
-    room.nextBotAt = now + botDelay(a, g);
-    if (!r || !r.ok) { console.error('bot', a, r); g.endTurn(g.players[g.current].id, true); }
+    room.nextBotAt = now + botDelay(a, g) / Math.max(1, Math.min(actors.length, 3) * 0.75);
+    if (!r || !r.ok) {
+      console.error('bot', a, r && r.error);
+      if (g.phase === 'turn' && g.isActive(i)) g.endTurn(g.players[i].id, true);
+      else if (g.phase === 'muster') g.autoMuster(i);
+      else if (g.phase === 'setup') g.autoSetup(i);
+    }
     return true;
   }
   return false;

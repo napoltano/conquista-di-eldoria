@@ -103,17 +103,45 @@ function objectiveText(o, colorsById) {
   return '';
 }
 
-const DEFAULT_SETTINGS = { mode: 'obiettivi', placement: 'turni', turnSeconds: 0, defenderDice: false, escalating: false, longFortify: false, teams: 0, factions: false };
+const DEFAULT_SETTINGS = {
+  mode: 'obiettivi', placement: 'turni', turnSeconds: 0, defenderDice: false, escalating: false, longFortify: false,
+  teams: 0, factions: false,
+  simReinforce: false,   // rinforzi simultanei: a inizio giro tutti schierano insieme
+  teamTurns: true,       // in squadra i compagni giocano il turno contemporaneamente
+};
+
+// ---------- cronaca epica ----------
+const pick = (arr, rnd) => arr[Math.floor(rnd() * arr.length)];
+const NEWS = {
+  continent: [
+    '👑 {p} conquista l\'intero regno di {c}! I bardi già cantano la sua gloria.',
+    '👑 Le bandiere di {p} sventolano su tutto {c}.',
+    '👑 {c} si inginocchia: ora è interamente di {p}.',
+  ],
+  lostContinent: ['🏚️ {c} sfugge al controllo di {p}: il regno è di nuovo conteso.', '🏚️ Crepe nel dominio di {p}: {c} non è più suo.'],
+  eliminated: ['☠️ La casata di {d} è caduta per mano di {p}. Eldoria non la dimenticherà.', '☠️ L\'ultimo vessillo di {d} brucia: {p} ha spazzato via un rivale.'],
+  bigBattle: ['⚔️ Battaglia epica a {t}: {n} soldati caduti sul campo!', '⚔️ Il sangue scorre a fiumi a {t}: {n} caduti in un solo assalto.'],
+  underdog: ['😱 Impresa leggendaria! {p} strappa {t} a {d} contro ogni pronostico.', '😱 Davide batte Golia: {p} conquista {t} con un pugno di uomini.'],
+  heroicDefense: ['🛡️ Difesa eroica a {t}: le armate di {d} respingono {p} e infliggono {n} perdite!', '🛡️ {t} non cade! {d} resiste all\'assalto di {p}.'],
+  streak: ['🔥 {p} travolge tutto: {n} territori conquistati in un solo turno!', '🔥 Nessuno ferma {p}: già {n} conquiste in questo turno.'],
+  dragon: ['🐉 Il drago di {p} oscura il cielo di {t}: {n} armate ridotte in cenere!'],
+  bigTrade: ['💰 {p} riceve rinforzi colossali: +{n} armate dal tesoro reale.'],
+};
+function fmt(s, v) { return s.replace(/\{(\w)\}/g, (_, k) => v[k] ?? ''); }
 
 class Game {
   constructor(opts = {}) {
     this.rnd = opts.rnd || Math.random;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, opts.settings || {});
     this.players = [];
-    this.phase = 'lobby';   // lobby | setup | reinforce | attack | defend | conquer | fortify | over
+    this.phase = 'lobby';   // lobby | setup | muster | turn | over
     this.log = [];
+    this.news = [];
     this.version = 0;
     this.turnStartedAt = Date.now();
+    this.active = [];
+    this.tp = {};
+    this.pendingAttacks = [];
   }
 
   // ------------- lobby -------------
@@ -126,12 +154,15 @@ class Game {
     const faction = FACTION_IDS.find(f => !usedF.has(f)) || FACTION_IDS[this.players.length % FACTION_IDS.length];
     this.players.push({ id, name: String(name).slice(0, 18) || 'Giocatore', color, faction, team: 0, bot, alive: true, cards: [], objective: null, connected: true });
     this.autoTeams();
+    // con tanti giocatori proponi un timer, se l'host non l'ha mai toccato
+    if (this.players.length >= 7 && !this.settings.timerTouched && !this.settings.turnSeconds) this.settings.turnSeconds = 90;
+    if (this.players.length >= 7 && !this.settings.simTouched) this.settings.simReinforce = true;
     this.bump();
     return { ok: true };
   }
   addBot() {
     const used = new Set(this.players.map(p => p.name));
-    const name = BOT_NAMES.find(n => !used.has(n)) || 'Bot ' + (this.players.length + 1);
+    const name = BOT_NAMES.find(n => !used.has('🤖 ' + n)) || 'Bot ' + (this.players.length + 1);
     return this.addPlayer('bot-' + Math.floor(this.rnd() * 1e9).toString(36), '🤖 ' + name, true);
   }
   removePlayer(id) {
@@ -156,12 +187,12 @@ class Game {
     const n = this.settings.teams;
     team = Math.floor(team);
     if (this.phase !== 'lobby' || !n || team < 1 || team > n) return this.err('Squadra non valida.');
-    this.p(id).team = team; this.bump(); return { ok: true };
+    const p = this.p(id); if (!p) return this.err('Giocatore sconosciuto.');
+    p.team = team; this.bump(); return { ok: true };
   }
   autoTeams() {
     const n = this.settings.teams;
     if (!n) { this.players.forEach(p => { p.team = 0; }); return; }
-    // conserva le scelte valide, poi bilancia i nuovi
     const counts = Array(n + 1).fill(0);
     this.players.forEach(p => { if (p.team >= 1 && p.team <= n) counts[p.team]++; else p.team = 0; });
     this.players.forEach(p => {
@@ -172,8 +203,9 @@ class Game {
     if (this.phase !== 'lobby') return this.err('Partita in corso.');
     if (s.mode && ['obiettivi', 'mondo'].includes(s.mode)) this.settings.mode = s.mode;
     if (s.placement && ['turni', 'simultaneo'].includes(s.placement)) this.settings.placement = s.placement;
-    if (s.turnSeconds !== undefined) this.settings.turnSeconds = Math.max(0, Math.min(600, Number(s.turnSeconds) || 0));
-    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions']) if (s[k] !== undefined) this.settings[k] = !!s[k];
+    if (s.turnSeconds !== undefined) { this.settings.turnSeconds = Math.max(0, Math.min(600, Number(s.turnSeconds) || 0)); this.settings.timerTouched = true; }
+    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns']) if (s[k] !== undefined) this.settings[k] = !!s[k];
+    if (s.simReinforce !== undefined) { this.settings.simReinforce = !!s.simReinforce; this.settings.simTouched = true; }
     if (s.teams !== undefined) {
       const t = Number(s.teams) || 0;
       if ([0, 2, 3, 4, 6].includes(t)) { this.settings.teams = t; this.players.forEach(p => { p.team = 0; }); this.autoTeams(); }
@@ -187,14 +219,11 @@ class Game {
     const n = this.players.length;
     if (n < 2) return this.err('Servono almeno 2 giocatori.');
     const T = this.settings.teams;
-    if (T) {
-      const sizes = new Set();
-      for (let k = 1; k <= T; k++) sizes.add(this.players.filter(p => p.team === k).length);
-      if (sizes.has(0)) return this.err('Ogni squadra deve avere almeno un giocatore.');
-    }
+    if (T) for (let k = 1; k <= T; k++) if (!this.players.some(p => p.team === k)) return this.err('Ogni squadra deve avere almeno un giocatore.');
     shuffle(this.players, this.rnd);
-    if (T) { // alterna le squadre nell'ordine di gioco
+    if (T) {
       const groups = Array.from({ length: T }, (_, k) => this.players.filter(p => p.team === k + 1));
+      shuffle(groups, this.rnd);
       const order = [];
       while (groups.some(g => g.length)) for (const g of groups) if (g.length) order.push(g.shift());
       this.players = order;
@@ -222,12 +251,17 @@ class Game {
       if (!this.settings.factions) p.faction = null;
       p.dragons = this.settings.factions ? (p.faction === 'fuoco' ? 2 : 1) : 0;
     });
+    // ordine dei turni: per giocatore, oppure per squadra se i compagni giocano insieme
+    this.teamSim = !!(T && this.settings.teamTurns);
+    this.units = this.teamSim ? [...new Set(this.players.map(p => p.team))] : this.players.map((_, i) => i);
+    this.unitIdx = 0;
     this.phase = 'setup';
     this.current = 0;
     this.setupReady = this.players.map(() => false);
     this.placedThisRound = 0;
     this.pendingAtRoundStart = this.pending[0];
     this.turnNo = 0;
+    this.continentOwner = {};
     this.addLog(`La partita inizia! ${n} giocatori${T ? ` in ${T} squadre` : ''}, ${start} armate a testa.`);
     this.bump(true);
     return { ok: true };
@@ -239,13 +273,26 @@ class Game {
   idx(id) { return this.players.findIndex(p => p.id === id); }
   bump(turnChanged) { this.version++; if (turnChanged) this.turnStartedAt = Date.now(); }
   addLog(msg) { this.log.push({ t: Date.now(), msg }); if (this.log.length > 250) this.log.shift(); }
+  addNews(kind, vars) {
+    const msg = fmt(pick(NEWS[kind], this.rnd), vars);
+    const n = { t: Date.now(), msg, kind, id: (this.news.length ? this.news[this.news.length - 1].id : 0) + 1 };
+    this.news.push(n); if (this.news.length > 80) this.news.shift();
+  }
   terrCount(i) { let c = 0; for (const o of this.owner) if (o === i) c++; return c; }
   ownsContinent(i, cid) { return CONT[cid].territories.every(t => this.owner[t] === i); }
   nameOf(i) { return this.players[i] ? this.players[i].name : '?'; }
   tn(t) { return MAP.territories[t].name; }
+  cn(c) { return CONT[c].name.split(',')[0]; }
   ally(i, j) { return i === j || (!!this.settings.teams && this.players[i] && this.players[j] && this.players[i].team === this.players[j].team); }
   fac(i) { return this.players[i] && this.players[i].faction; }
   isAuto(i) { const p = this.players[i]; return !!(p && (p.bot || p.left || p.autopilot)); }
+  myTp(id) {
+    const i = this.idx(id);
+    if (i < 0 || this.phase !== 'turn' || !this.tp[i]) return [i, null];
+    return [i, this.tp[i]];
+  }
+  isActive(i) { return this.phase === 'turn' && !!this.tp[i] && this.tp[i].phase !== 'done'; }
+  isTurn(id) { const i = this.idx(id); return this.isActive(i); }
 
   convertDestroyIfNeeded(i) {
     const o = this.players[i].objective;
@@ -266,8 +313,6 @@ class Game {
 
   nextTradeValue() { return this.tradesDone < ESCALATE.length ? ESCALATE[this.tradesDone] : 15 + 5 * (this.tradesDone - ESCALATE.length + 1); }
 
-  isTurn(id) { return this.players[this.current] && this.players[this.current].id === id; }
-
   canLongMove(i) { return this.settings.longFortify || this.fac(i) === 'elfi'; }
   connected(i, from, to) {
     if (ADJ[from].has(to)) return true;
@@ -276,8 +321,12 @@ class Game {
     while (q.length) { const u = q.shift(); for (const v of ADJ[u]) if (!seen.has(v) && this.owner[v] === i) { if (v === to) return true; seen.add(v); q.push(v); } }
     return false;
   }
+  frontier(i) {
+    const f = this.owner.map((o, t) => (o === i && [...ADJ[t]].some(u => !this.ally(this.owner[u], i)) ? t : -1)).filter(t => t >= 0);
+    return f.length ? f : this.owner.map((o, t) => (o === i ? t : -1)).filter(t => t >= 0);
+  }
 
-  // ------------- setup -------------
+  // ------------- schieramento iniziale -------------
   placeSetup(id, t, n = 1) {
     if (this.phase !== 'setup') return this.err('Non è la fase di schieramento.');
     const i = this.idx(id);
@@ -338,37 +387,113 @@ class Game {
     }
     this.bump();
   }
-  frontier(i) {
-    const f = this.owner.map((o, t) => (o === i && [...ADJ[t]].some(u => !this.ally(this.owner[u], i)) ? t : -1)).filter(t => t >= 0);
-    return f.length ? f : this.owner.map((o, t) => (o === i ? t : -1)).filter(t => t >= 0);
-  }
 
   beginPlay() {
-    this.current = 0;
     this.turnNo = 1;
+    this.unitIdx = 0;
     this.addLog('Schieramento completato. Si combatte!');
-    this.startTurn();
+    this.snapshotContinents();
+    this.startRound();
   }
 
-  // ------------- turno -------------
-  startTurn() {
-    const i = this.current;
-    const r = this.reinforcementsFor(i);
-    this.reinforce = r.total;
-    this.reinforceInfo = r;
-    this.players[i].conqueredThisTurn = 0;
-    this.lastAttack = null;
-    this.conquer = null;
-    this.pendingAttack = null;
-    this.attacksThisTurn = 0;
-    this.phase = 'reinforce';
-    this.addLog(`Turno di ${this.nameOf(i)}: +${r.total} armate (${r.territories} territori${r.continents.length ? ', bonus ' + r.continents.map(c => CONT[c].name.split(',')[0]).join(', ') : ''}).`);
+  // ------------- giri e turni -------------
+  startRound() {
+    if (this.settings.simReinforce) return this.startMuster();
+    this.startUnit();
+  }
+
+  // Rinforzi simultanei: tutti i vivi schierano insieme
+  startMuster() {
+    this.muster = {};
+    this.players.forEach((p, i) => {
+      if (!p.alive) return;
+      const r = this.reinforcementsFor(i);
+      this.muster[i] = { pending: r.total, info: r, ready: false };
+    });
+    this.phase = 'muster';
+    this.active = []; this.tp = {};
+    this.addLog(`Giro ${this.turnNo}: tutti schierano i rinforzi insieme.`);
+    this.bump(true);
+  }
+  placeMuster(i, t, n) {
+    const m = this.muster[i];
+    if (!m || m.ready) return this.err('Hai già confermato i rinforzi.');
+    if (this.owner[t] !== i) return this.err('Puoi schierare solo nei tuoi territori.');
+    n = Math.max(1, Math.min(Math.floor(n), m.pending));
+    if (!m.pending) return this.err('Non hai più armate da schierare.');
+    this.armies[t] += n; m.pending -= n;
+    if (!m.pending) m.ready = true;
+    this.bump();
+    this.checkMusterDone();
+    return { ok: true };
+  }
+  autoMuster(i) {
+    const m = this.muster[i]; if (!m) return;
+    const f = this.frontier(i);
+    while (m.pending > 0) { const t = f[Math.floor(this.rnd() * f.length)]; this.armies[t]++; m.pending--; }
+    m.ready = true;
+    this.bump();
+    this.checkMusterDone();
+  }
+  checkMusterDone() {
+    if (this.phase !== 'muster') return;
+    if (Object.values(this.muster).every(m => m.ready)) {
+      this.muster = null;
+      this.phase = 'turn';
+      this.unitIdx = 0;
+      this.startUnit();
+    }
+  }
+
+  unitMembers(u) {
+    return this.teamSim ? this.players.map((p, i) => i).filter(i => this.players[i].team === u && this.players[i].alive) : (this.players[u].alive ? [u] : []);
+  }
+
+  startUnit() {
+    // salta le unità senza giocatori vivi (a fine elenco inizia un nuovo giro)
+    if (!this.unitMembers(this.units[this.unitIdx]).length) return this.nextUnit();
+    const members = this.unitMembers(this.units[this.unitIdx]);
+    this.phase = 'turn';
+    this.active = members;
+    this.current = members[0];
+    this.tp = {};
+    this.pendingAttacks = [];
+    this.lastAttack = this.lastAttack || null;
+    const parts = [];
+    for (const i of members) {
+      const sim = this.settings.simReinforce;
+      const r = sim ? { total: 0, territories: this.terrCount(i), continents: [] } : this.reinforcementsFor(i);
+      this.tp[i] = { phase: r.total > 0 ? 'reinforce' : 'attack', reinforce: r.total, reinforceInfo: r, conquer: null, conquered: 0, attacks: 0 };
+      parts.push(sim ? this.nameOf(i) : `${this.nameOf(i)} (+${r.total})`);
+    }
+    this.addLog(this.teamSim ? `Turno della Squadra ${this.players[members[0]].team}: ${parts.join(', ')}.` : `Turno di ${parts[0]}${this.tp[members[0]].reinforceInfo.continents.length ? ', bonus ' + this.tp[members[0]].reinforceInfo.continents.map(c => this.cn(c)).join(', ') : ''}.`);
     this.bump(true);
   }
 
+  finishPlayer(i) {
+    const st = this.tp[i];
+    if (!st || st.phase === 'done') return;
+    if (st.conquered) { this.drawCard(i); if (this.fac(i) === 'nomadi' && st.conquered >= 3) this.drawCard(i); }
+    st.phase = 'done';
+    this.bump();
+    if (this.phase !== 'turn') return;
+    if (this.active.every(k => !this.tp[k] || this.tp[k].phase === 'done' || !this.players[k].alive)) this.nextUnit();
+  }
+
+  nextUnit() {
+    this.unitIdx++;
+    if (this.unitIdx >= this.units.length) { this.unitIdx = 0; this.turnNo++; this.active = []; this.tp = {}; return this.startRound(); }
+    this.startUnit();
+  }
+
+  // ------------- azioni del turno -------------
   tradeCards(id, cardIdx) {
-    if (!this.isTurn(id) || this.phase !== 'reinforce') return this.err('Puoi giocare un tris solo nella fase di rinforzo del tuo turno.');
-    const i = this.current, pl = this.players[i];
+    const i = this.idx(id);
+    let target;
+    if (this.phase === 'muster' && this.muster && this.muster[i] && !this.muster[i].ready) target = this.muster[i];
+    else if (this.phase === 'turn' && this.tp[i] && this.tp[i].phase === 'reinforce') target = this.tp[i];
+    else return this.err('Puoi giocare un tris solo mentre schieri i rinforzi.');
+    const pl = this.players[i];
     if (!Array.isArray(cardIdx) || cardIdx.length !== 3 || new Set(cardIdx).size !== 3) return this.err('Seleziona 3 carte.');
     const cards = cardIdx.map(k => pl.cards[k]);
     if (cards.some(c => !c)) return this.err('Carte non valide.');
@@ -379,50 +504,70 @@ class Game {
     let extra = 0;
     const bonusT = [];
     for (const c of cards) if (c.t >= 0 && this.owner[c.t] === i) { this.armies[c.t] += 2; extra += 2; bonusT.push(c.t); }
-    this.reinforce += val;
+    if (target.pending !== undefined) target.pending += val; else target.reinforce += val;
     pl.cards = pl.cards.filter((_, k) => !cardIdx.includes(k));
     this.discard.push(...cards);
     this.addLog(`${pl.name} gioca un tris: +${val} armate${extra ? ` (+${extra} sui territori delle carte: ${bonusT.map(t => this.tn(t)).join(', ')})` : ''}.`);
+    if (val + extra >= 14) this.addNews('bigTrade', { p: pl.name, n: val + extra });
     this.bump();
     return { ok: true };
   }
 
   placeReinforcement(id, t, n = 1) {
-    if (!this.isTurn(id) || this.phase !== 'reinforce') return this.err('Non puoi schierare ora.');
-    const i = this.current;
+    const i = this.idx(id);
+    if (this.phase === 'muster') return this.placeMuster(i, t, n);
+    const st = this.tp[i];
+    if (this.phase !== 'turn' || !st || st.phase !== 'reinforce') return this.err('Non puoi schierare ora.');
     if (this.owner[t] !== i) return this.err('Puoi schierare solo nei tuoi territori.');
-    n = Math.max(1, Math.min(Math.floor(n), this.reinforce));
-    this.armies[t] += n; this.reinforce -= n;
-    if (this.reinforce === 0) this.phase = 'attack';
+    n = Math.max(1, Math.min(Math.floor(n), st.reinforce));
+    this.armies[t] += n; st.reinforce -= n;
+    if (st.reinforce === 0) st.phase = 'attack';
     this.bump();
     this.checkWin(i);
     return { ok: true };
   }
+  confirmMuster(id) {
+    const i = this.idx(id);
+    if (this.phase !== 'muster' || !this.muster[i]) return this.err('Non disponibile.');
+    if (this.muster[i].pending) return this.err(`Devi ancora schierare ${this.muster[i].pending} armate.`);
+    this.muster[i].ready = true; this.bump(); this.checkMusterDone();
+    return { ok: true };
+  }
 
   attack(id, from, to, dice, blitz = false) {
-    if (!this.isTurn(id) || this.phase !== 'attack') return this.err('Non puoi attaccare ora.');
-    const i = this.current;
+    const [i, st] = this.myTp(id);
+    if (!st || st.phase !== 'attack') return this.err('Non puoi attaccare ora.');
     if (this.owner[from] !== i) return this.err('Devi attaccare da un tuo territorio.');
     if (this.ally(this.owner[to], i)) return this.err(this.owner[to] === i ? 'Non puoi attaccare un tuo territorio.' : 'Non puoi attaccare un alleato.');
     if (!ADJ[from].has(to)) return this.err('I territori non sono confinanti.');
     if (this.armies[from] < 2) return this.err('Servono almeno 2 armate per attaccare.');
+    if (this.pendingAttacks.some(a => a.to === to)) return this.err('Quel territorio sta già respingendo un attacco: aspetta un attimo.');
     const defender = this.owner[to];
     const ad = Math.max(1, Math.min(3, this.armies[from] - 1, blitz ? 3 : (dice || 3)));
-    this.attacksThisTurn++;
+    st.attacks++;
     if (this.settings.defenderDice && !blitz && !this.isAuto(defender) && this.players[defender].connected !== false && this.armies[to] > 1) {
-      this.pendingAttack = { from, to, dice: ad, attacker: i, defender, at: Date.now() };
-      this.phase = 'defend';
+      const pa = { id: (this.paSeq = (this.paSeq || 0) + 1), from, to, dice: ad, attacker: i, defender, at: Date.now() };
+      this.pendingAttacks.push(pa);
+      st.phase = 'waiting';
       this.bump();
       return { ok: true, waiting: true };
     }
-    return this.resolveAttack(from, to, ad, blitz, null);
+    return this.resolveAttack(i, from, to, ad, blitz, null);
   }
 
-  defend(id, n) {
-    if (this.phase !== 'defend' || !this.pendingAttack) return this.err('Nessun attacco in corso.');
-    const pa = this.pendingAttack;
-    if (this.players[pa.defender].id !== id) return this.err('Non sei tu a difenderti.');
-    return this.resolveAttack(pa.from, pa.to, pa.dice, false, Math.max(1, Math.min(3, Math.floor(n) || 3)));
+  defend(id, n, paId) {
+    const i = this.idx(id);
+    const pa = this.pendingAttacks.find(a => a.defender === i && (paId === undefined || a.id === paId));
+    if (!pa) return this.err('Nessun attacco da respingere.');
+    return this.resolvePending(pa, Math.max(1, Math.min(3, Math.floor(n) || 3)));
+  }
+  resolvePending(pa, dd) {
+    this.pendingAttacks = this.pendingAttacks.filter(a => a !== pa);
+    const st = this.tp[pa.attacker];
+    if (st && st.phase === 'waiting') st.phase = 'attack';
+    // nel frattempo la situazione può essere cambiata (es. un compagno ha già conquistato)
+    if (!st || this.owner[pa.from] !== pa.attacker || this.armies[pa.from] < 2 || this.ally(this.owner[pa.to], pa.attacker)) { this.bump(); return { ok: true }; }
+    return this.resolveAttack(pa.attacker, pa.from, pa.to, Math.min(pa.dice, this.armies[pa.from] - 1), false, dd);
   }
 
   rollOnce(from, to, ad, ddChoice) {
@@ -440,10 +585,10 @@ class Game {
     return { a: A, d: D, la, ld, mods };
   }
 
-  resolveAttack(from, to, ad, blitz, ddChoice) {
-    const i = this.current, defender = this.owner[to];
-    this.pendingAttack = null;
-    this.phase = 'attack';
+  resolveAttack(i, from, to, ad, blitz, ddChoice) {
+    const defender = this.owner[to];
+    const st = this.tp[i];
+    const startA = this.armies[from], startD = this.armies[to];
     const rolls = [];
     let lostA = 0, lostD = 0, usedDice = ad;
     do {
@@ -453,31 +598,55 @@ class Game {
       rolls.push(r);
     } while (blitz && this.armies[to] > 0 && this.armies[from] > 1);
     const conquered = this.armies[to] === 0;
-    this.lastAttack = { from, to, attacker: i, defender, rolls: rolls.slice(-6), nRolls: rolls.length, lostA, lostD, conquered, at: Date.now() };
+    this.lastAttack = { from, to, attacker: i, defender, rolls: rolls.slice(-6), nRolls: rolls.length, lostA, lostD, conquered, at: Date.now(), seq: (this.lastAttack ? this.lastAttack.seq || 0 : 0) + 1 };
     this.addLog(`${this.nameOf(i)} attacca ${this.tn(to)} (${this.nameOf(defender)}) da ${this.tn(from)}: perde ${lostA}, il difensore perde ${lostD}${conquered ? ' — CONQUISTATO!' : '.'}`);
-    if (conquered) this.takeTerritory(from, to, usedDice, defender);
+    if (lostA + lostD >= 8) this.addNews('bigBattle', { t: this.tn(to), n: lostA + lostD });
+    if (conquered && startA - 1 < startD) this.addNews('underdog', { p: this.nameOf(i), d: this.nameOf(defender), t: this.tn(to) });
+    if (!conquered && blitz && lostA >= 5 && lostA >= 2 * lostD) this.addNews('heroicDefense', { t: this.tn(to), d: this.nameOf(defender), p: this.nameOf(i), n: lostA });
+    if (conquered) this.takeTerritory(i, from, to, usedDice, defender);
     this.bump();
-    return { ok: true };
+    return { ok: true, conquered };
   }
 
-  takeTerritory(from, to, usedDice, defender) {
-    const i = this.current;
+  takeTerritory(i, from, to, usedDice, defender) {
+    const st = this.tp[i];
     this.owner[to] = i;
-    this.players[i].conqueredThisTurn++;
+    st.conquered++;
+    if (st.conquered === 4 || st.conquered === 7) this.addNews('streak', { p: this.nameOf(i), n: st.conquered });
     const minMove = Math.max(1, Math.min(usedDice, this.armies[from] - 1));
     this.armies[from] -= minMove; this.armies[to] += minMove;
     this.lastMove = { from, to, n: minMove, at: Date.now(), owner: i };
-    this.conquer = { from, to, min: minMove, max: minMove + this.armies[from] - 1 };
-    this.phase = 'conquer';
+    this.conquests = (this.conquests || []).concat([{ t: to, from: defender, by: i, at: Date.now() }]).slice(-30);
+    st.conquer = { from, to, min: minMove, max: minMove + this.armies[from] - 1 };
+    st.phase = 'conquer';
+    this.continentNews();
     if (this.terrCount(defender) === 0) this.eliminate(defender, i);
-    if (this.phase === 'over') { this.conquer = null; return; }
-    if (this.conquer.min === this.conquer.max) { this.conquer = null; this.phase = 'attack'; this.checkWin(i); }
+    if (this.phase === 'over') { st.conquer = null; return; }
+    if (st.conquer.min === st.conquer.max) { st.conquer = null; st.phase = 'attack'; this.checkWin(i); }
   }
 
-  // Potere leggendario (modalità fazioni): il drago brucia metà delle armate di un territorio nemico confinante
+  snapshotContinents() {
+    this.continentOwner = {};
+    for (const c of MAP.continents) {
+      const o = this.owner[c.territories[0]];
+      this.continentOwner[c.id] = c.territories.every(t => this.owner[t] === o) ? o : -1;
+    }
+  }
+  continentNews() {
+    const prev = this.continentOwner || {};
+    this.snapshotContinents();
+    for (const c of MAP.continents) {
+      const a = prev[c.id] ?? -1, b = this.continentOwner[c.id];
+      if (a === b) continue;
+      if (b >= 0) this.addNews('continent', { p: this.nameOf(b), c: this.cn(c.id) });
+      else if (a >= 0) this.addNews('lostContinent', { p: this.nameOf(a), c: this.cn(c.id) });
+    }
+  }
+
   dragon(id, to) {
-    if (!this.isTurn(id) || this.phase !== 'attack') return this.err('Il drago si usa nella fase di attacco del tuo turno.');
-    const i = this.current, pl = this.players[i];
+    const [i, st] = this.myTp(id);
+    if (!st || st.phase !== 'attack') return this.err('Il drago si usa nella fase di attacco del tuo turno.');
+    const pl = this.players[i];
     if (!pl.dragons) return this.err('Non hai più draghi.');
     if (this.ally(this.owner[to], i)) return this.err('Scegli un territorio nemico.');
     if (![...ADJ[to]].some(u => this.owner[u] === i)) return this.err('Il drago può colpire solo territori confinanti con i tuoi.');
@@ -486,22 +655,23 @@ class Game {
     this.armies[to] -= kill; pl.dragons--;
     this.lastDragon = { to, kill, by: i, at: Date.now() };
     this.addLog(`🐉 Il drago di ${pl.name} incendia ${this.tn(to)}: ${kill} armate di ${this.nameOf(this.owner[to])} distrutte!`);
+    this.addNews('dragon', { p: pl.name, t: this.tn(to), n: kill });
     this.bump();
     return { ok: true };
   }
 
-  // n = totale di armate nel territorio conquistato dopo lo spostamento (tra min e max)
   moveIn(id, n) {
-    if (!this.isTurn(id) || this.phase !== 'conquer') return this.err('Niente da spostare.');
-    const c = this.conquer;
+    const [i, st] = this.myTp(id);
+    if (!st || st.phase !== 'conquer') return this.err('Niente da spostare.');
+    const c = st.conquer;
     n = Math.max(c.min, Math.min(c.max, Math.floor(n)));
-    const extra = n - c.min;
+    const extra = Math.min(n - c.min, this.armies[c.from] - 1);
     this.armies[c.from] -= extra; this.armies[c.to] += extra;
-    if (extra) this.lastMove = { from: c.from, to: c.to, n: extra, at: Date.now(), owner: this.current };
-    this.conquer = null;
-    this.phase = 'attack';
+    if (extra) this.lastMove = { from: c.from, to: c.to, n: extra, at: Date.now(), owner: i };
+    st.conquer = null;
+    st.phase = 'attack';
     this.bump();
-    this.checkWin(this.current);
+    this.checkWin(i);
     return { ok: true };
   }
 
@@ -511,7 +681,10 @@ class Game {
     const got = dp.cards.length;
     this.players[by].cards.push(...dp.cards);
     dp.cards = [];
+    this.pendingAttacks = this.pendingAttacks.filter(a => a.defender !== def && a.attacker !== def);
+    if (this.tp[def]) this.tp[def].phase = 'done';
     this.addLog(`☠ ${dp.name} è stato eliminato da ${this.nameOf(by)}${got ? ` (che riceve ${got} carte)` : ''}.`);
+    this.addNews('eliminated', { d: dp.name, p: this.nameOf(by) });
     const byObj = this.players[by].objective;
     if (byObj && byObj.type === 'destroy' && !byObj.converted && byObj.color === dp.color) return this.win(by);
     this.players.forEach((p, k) => {
@@ -527,15 +700,16 @@ class Game {
   }
 
   endAttack(id) {
-    if (!this.isTurn(id) || this.phase !== 'attack') return this.err('Non sei in fase di attacco.');
-    this.phase = 'fortify';
+    const [, st] = this.myTp(id);
+    if (!st || st.phase !== 'attack') return this.err('Non sei in fase di attacco.');
+    st.phase = 'fortify';
     this.bump();
     return { ok: true };
   }
 
   fortify(id, from, to, n) {
-    if (!this.isTurn(id) || this.phase !== 'fortify') return this.err('Non puoi spostare ora.');
-    const i = this.current;
+    const [i, st] = this.myTp(id);
+    if (!st || st.phase !== 'fortify') return this.err('Non puoi spostare ora.');
     if (this.owner[from] !== i || this.owner[to] !== i) return this.err('Entrambi i territori devono essere tuoi.');
     if (from === to) return this.err('Scegli due territori diversi.');
     if (!this.connected(i, from, to)) return this.err(this.canLongMove(i) ? 'I territori devono essere collegati da territori tuoi.' : 'Lo spostamento è possibile solo tra territori confinanti.');
@@ -548,30 +722,30 @@ class Game {
     return this.endTurn(id);
   }
 
+  // termina il turno del giocatore (force: anche se non ha finito, es. timer)
   endTurn(id, force = false) {
-    if (!force && !this.isTurn(id)) return this.err('Non è il tuo turno.');
+    const i = this.idx(id);
     if (this.phase === 'over') return this.err('Partita finita.');
-    const i = this.current;
-    if (this.phase === 'reinforce' && this.reinforce > 0) {
-      if (!force) return this.err(`Devi ancora schierare ${this.reinforce} armate.`);
+    const st = this.tp[i];
+    if (this.phase !== 'turn' || !st || st.phase === 'done') return this.err('Non è il tuo turno.');
+    if (st.phase === 'reinforce' && st.reinforce > 0) {
+      if (!force) return this.err(`Devi ancora schierare ${st.reinforce} armate.`);
       this.autoReinforce(i);
     }
-    if (this.phase === 'defend' && this.pendingAttack) { const pa = this.pendingAttack; this.resolveAttack(pa.from, pa.to, pa.dice, false, null); if (this.phase === 'over') return { ok: true }; }
-    if (this.phase === 'conquer') this.moveIn(this.players[i].id, this.conquer.min);
+    for (const pa of this.pendingAttacks.filter(a => a.attacker === i)) { this.resolvePending(pa, null); if (this.phase === 'over') return { ok: true }; }
+    if (st.phase === 'waiting') st.phase = 'attack';
+    if (st.phase === 'conquer') this.moveIn(id, st.conquer.min);
+    if (this.phase === 'over') return { ok: true };
     if (this.checkWin(i)) return { ok: true };
-    const cq = this.players[i].conqueredThisTurn;
-    if (cq) { this.drawCard(i); if (this.fac(i) === 'nomadi' && cq >= 3) this.drawCard(i); }
-    let k = i;
-    do { k = (k + 1) % this.players.length; if (k === 0) this.turnNo++; } while (!this.players[k].alive);
-    this.current = k;
-    this.startTurn();
+    this.finishPlayer(i);
     return { ok: true };
   }
 
   autoReinforce(i) {
+    const st = this.tp[i];
     const mine = this.frontier(i);
-    while (this.reinforce > 0) { const t = mine[Math.floor(this.rnd() * mine.length)]; this.armies[t]++; this.reinforce--; }
-    this.phase = 'attack';
+    while (st.reinforce > 0) { const t = mine[Math.floor(this.rnd() * mine.length)]; this.armies[t]++; st.reinforce--; }
+    st.phase = 'attack';
   }
 
   drawCard(i) {
@@ -602,11 +776,13 @@ class Game {
   win(i) {
     this.phase = 'over';
     this.winner = i;
+    this.pendingAttacks = [];
     const T = this.settings.teams;
     this.winnerTeam = T ? this.players[i].team : null;
     this.addLog(T
       ? `🏆 Vince la Squadra ${this.players[i].team}: ${this.players.filter(p => p.team === this.players[i].team).map(p => p.name).join(', ')}!`
       : `🏆 ${this.nameOf(i)} ha vinto! Obiettivo: ${objectiveText(this.players[i].objective, this.colorsById)}`);
+    this.addNews('continent', { p: T ? `la Squadra ${this.players[i].team}` : this.nameOf(i), c: 'Eldoria' });
     this.bump(true);
     return true;
   }
@@ -622,32 +798,34 @@ class Game {
 
   // ------------- timer -------------
   timeLeft() {
-    if (this.phase === 'defend' && this.pendingAttack) return Math.max(0, DEFEND_MS - (Date.now() - this.pendingAttack.at));
     const s = this.settings.turnSeconds;
     if (!s || ['lobby', 'over'].includes(this.phase)) return null;
     if (this.phase === 'setup' && this.settings.placement === 'simultaneo') return null;
     return Math.max(0, s * 1000 - (Date.now() - this.turnStartedAt));
   }
   tick() {
-    if (this.phase === 'defend' && this.pendingAttack) {
-      const pa = this.pendingAttack;
-      if (Date.now() - pa.at > DEFEND_MS || this.isAuto(pa.defender)) { this.resolveAttack(pa.from, pa.to, pa.dice, false, null); return true; }
-      return false;
+    let changed = false;
+    for (const pa of this.pendingAttacks.slice()) {
+      if (Date.now() - pa.at > DEFEND_MS || this.isAuto(pa.defender) || this.players[pa.defender].connected === false) { this.resolvePending(pa, null); changed = true; if (this.phase === 'over') return true; }
     }
     const left = this.timeLeft();
     if (left !== null && left <= 0) {
-      const cur = this.players[this.current];
       if (this.phase === 'setup') this.autoSetup(this.current);
-      else { this.addLog(`⏱ Tempo scaduto per ${this.nameOf(this.current)}.`); this.endTurn(cur.id, true); }
+      else if (this.phase === 'muster') { for (const k of Object.keys(this.muster || {})) if (this.muster && !this.muster[k].ready) this.autoMuster(+k); }
+      else if (this.phase === 'turn') {
+        this.addLog(`⏱ Tempo scaduto per ${this.active.filter(k => this.isActive(k)).map(k => this.nameOf(k)).join(', ')}.`);
+        for (const k of this.active.slice()) if (this.phase === 'turn' && this.isActive(k) && this.active.includes(k)) this.endTurn(this.players[k].id, true);
+      }
       return true;
     }
-    return false;
+    return changed;
   }
 
   // ------------- viste -------------
   view(forId) {
     const me = this.idx(forId);
-    const T = this.settings.teams;
+    const tpPub = {};
+    for (const [k, v] of Object.entries(this.tp || {})) tpPub[k] = { phase: v.phase, reinforce: v.reinforce, reinforceInfo: v.reinforceInfo, conquer: v.conquer, conquered: v.conquered };
     const pub = {
       phase: this.phase, version: this.version, settings: this.settings,
       players: this.players.map((p, i) => ({
@@ -657,12 +835,12 @@ class Game {
         armies: this.owner ? this.armies.reduce((s, a, t) => s + (this.owner[t] === i ? a : 0), 0) : 0,
         pending: this.pending ? this.pending[i] : 0, ready: this.setupReady ? this.setupReady[i] : false,
       })),
-      log: this.log.slice(-60),
-      current: this.current, turnNo: this.turnNo,
+      log: this.log.slice(-60), news: this.news.slice(-30),
+      current: this.current, active: this.active, tp: tpPub, turnNo: this.turnNo, teamSim: !!this.teamSim,
+      muster: this.muster ? Object.fromEntries(Object.entries(this.muster).map(([k, v]) => [k, { pending: v.pending, ready: v.ready, info: v.info }])) : null,
       owner: this.owner, armies: this.armies,
-      reinforce: this.reinforce, reinforceInfo: this.reinforceInfo,
-      conquer: this.conquer, lastAttack: this.lastAttack, lastMove: this.lastMove, lastDragon: this.lastDragon,
-      pendingAttack: this.pendingAttack, timeLeft: this.timeLeft(),
+      lastAttack: this.lastAttack, lastMove: this.lastMove, lastDragon: this.lastDragon, conquests: this.conquests || [],
+      pendingAttacks: this.pendingAttacks, timeLeft: this.timeLeft(),
       setupCap: this.phase === 'setup' && this.settings.placement === 'turni' ? Math.min(3, this.pendingAtRoundStart) - this.placedThisRound : null,
       winner: this.winner ?? null, winnerTeam: this.winnerTeam ?? null,
       targets: territoryTargets(Math.max(2, this.players.length)),
@@ -673,7 +851,6 @@ class Game {
       pub.me = me;
       pub.myCards = p.cards;
       pub.myObjective = p.objective ? objectiveText(p.objective, this.colorsById || {}) : null;
-      // in squadra si vedono le carte dei compagni (numero) — l'obiettivo è comune
     }
     if (this.phase === 'over') pub.objectives = this.players.map(p => objectiveText(p.objective, this.colorsById));
     return pub;

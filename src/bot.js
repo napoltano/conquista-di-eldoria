@@ -116,31 +116,39 @@ function botAction(g, i) {
     if (g.pending[i] > 0) return { type: 'placeSetup', t: placementTarget(g, i), n: Math.min(g.pending[i], Math.max(2, Math.ceil(g.pending[i] / 3))) };
     return { type: 'confirmSetup' };
   }
-  if (ph === 'defend') {
-    if (g.pendingAttack && g.pendingAttack.defender === i) return { type: 'defend', n: 3 };
-    return null;
-  }
-  if (g.current !== i) return null;
-  if (ph === 'reinforce') {
+  const pa = (g.pendingAttacks || []).find(a => a.defender === i);
+  if (pa) return { type: 'defend', n: 3, pa: pa.id };
+  if (ph === 'muster') {
+    const m = g.muster && g.muster[i];
+    if (!m || m.ready) return null;
     const tr = bestTrade(p.cards, p.cards.length >= 5);
     if (tr) return { type: 'trade', cards: tr };
-    return { type: 'reinforce', t: placementTarget(g, i), n: g.reinforce };
+    if (m.pending > 0) return { type: 'reinforce', t: placementTarget(g, i), n: m.pending };
+    return { type: 'confirmMuster' };
   }
-  if (ph === 'attack') {
+  if (ph !== 'turn') return null;
+  const st = g.tp[i];
+  if (!st || st.phase === 'done' || st.phase === 'waiting') return null;
+  if (st.phase === 'reinforce') {
+    const tr = bestTrade(p.cards, p.cards.length >= 5);
+    if (tr) return { type: 'trade', cards: tr };
+    return { type: 'reinforce', t: placementTarget(g, i), n: st.reinforce };
+  }
+  if (st.phase === 'attack') {
     const dr = dragonChoice(g, i);
     if (dr !== null) return { type: 'dragon', to: dr };
-    if (g.attacksThisTurn < 60) {
+    if (st.attacks < 60) {
       const a = attackChoice(g, i);
-      if (a) return { type: 'attack', from: a.from, to: a.to, dice: 3, blitz: g.armies[a.from] - 1 >= g.armies[a.to] + 3 };
+      if (a && !(g.pendingAttacks || []).some(x => x.to === a.to)) return { type: 'attack', from: a.from, to: a.to, dice: 3, blitz: g.armies[a.from] - 1 >= g.armies[a.to] + 3 };
     }
     return { type: 'endAttack' };
   }
-  if (ph === 'conquer') {
-    const c = g.conquer;
+  if (st.phase === 'conquer') {
+    const c = st.conquer;
     const stillFront = [...ADJ[c.from]].some(u => enemyOf(g, i, u));
     return { type: 'moveIn', n: stillFront ? Math.max(c.min, Math.ceil((c.max + c.min) / 2)) : c.max };
   }
-  if (ph === 'fortify') {
+  if (st.phase === 'fortify') {
     const f = fortifyChoice(g, i);
     if (f) return { type: 'fortify', ...f };
     return { type: 'endTurn' };

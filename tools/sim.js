@@ -13,7 +13,7 @@ function play(n, settings) {
   while (g.phase !== 'over') {
     if (++guard > 400000) throw new Error('loop in fase ' + g.phase + ' giro ' + g.turnNo);
     let acted = false;
-    const order = g.phase === 'defend' ? [g.pendingAttack.defender] : g.players.map((_, i) => i);
+    const order = g.players.map((_, i) => i).sort((a, b) => ((g.pendingAttacks || []).some(x => x.defender === b) ? 1 : 0) - ((g.pendingAttacks || []).some(x => x.defender === a) ? 1 : 0));
     for (const i of order) {
       const a = botAction(g, i);
       if (!a) continue;
@@ -30,12 +30,14 @@ function play(n, settings) {
 const n = Number(process.argv[2] || 12);
 const combos = [
   {}, { placement: 'simultaneo' }, { mode: 'mondo' }, { defenderDice: true }, { escalating: true },
-  { longFortify: true }, { factions: true }, { teams: 2 }, { teams: 3, factions: true, escalating: true },
+  { longFortify: true }, { factions: true }, { simReinforce: true }, { simReinforce: true, defenderDice: true },
+  { teams: 2 }, { teams: 3, factions: true, escalating: true, defenderDice: true }, { teams: 4, teamTurns: false }, { teams: 6, simReinforce: true },
 ];
 const out = [];
 for (const s of combos) {
   if (s.teams && s.teams > n) continue;
   const res = []; for (let k = 0; k < 5; k++) res.push(play(n, s));
+  if (s.simReinforce || s.teams) { /* ok */ }
   out.push(`${JSON.stringify(s).padEnd(55)} giri medi ${(res.reduce((a, r) => a + r.rounds, 0) / res.length).toFixed(1)}  bloccate ${res.filter(r => r.stalled).length}`);
 }
 console.log(`== ${n} giocatori\n` + out.join('\n'));

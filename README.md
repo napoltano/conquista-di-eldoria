@@ -14,6 +14,15 @@ Gioco di strategia e conquista in stile Risiko, online, da **2 a 12 giocatori**,
 - Mappa illustrata: confini morbidi, montagne, foreste, deserti, vulcani, navi e mostri marini.
 - **Tutorial** al primo avvio, pulsante 🎯 "il mio fronte", scheda dettagli tenendo premuto un territorio.
 
+### Meno attese quando si è in tanti ⚡
+- **Rinforzi simultanei**: a inizio giro tutti schierano insieme, poi si attacca a turno (attivi in automatico da 7 giocatori in su).
+- **Turni di squadra simultanei**: i compagni giocano il turno contemporaneamente. Con 12 giocatori in 3 squadre un giro dura 3 turni invece di 12.
+- **Partita in diretta**: mentre aspetti vedi in tempo reale quale territorio sta selezionando chi gioca e la freccia del suo attacco.
+- **Cronaca epica**: un narratore annuncia le imprese (regni conquistati, battaglie sanguinose, eliminazioni, rimonte).
+- **Diplomazia segreta**: messaggi privati tra due giocatori, con frasi rapide (tregua, alleanza, patto rotto).
+- **"Mentre eri via"**: al rientro, un riepilogo dei territori persi e conquistati e delle notizie principali.
+- **Notifiche** anche quando ti conquistano un territorio o ricevi un messaggio privato; timer di 90 secondi proposto in automatico con più di 6 giocatori.
+
 ## Regole (Risiko classico, adattato a 12 giocatori)
 
 | | Regola |

@@ -8,7 +8,7 @@ const COLORS = { rosso: '#d7263d', blu: '#1b5fd1', verde: '#1f9e4a', giallo: '#f
 const CNAMES = { rosso: 'Rosso', blu: 'Blu', verde: 'Verde', giallo: 'Giallo', nero: 'Nero', viola: 'Viola', arancio: 'Arancio', azzurro: 'Azzurro', rosa: 'Rosa', marrone: 'Marrone', bianco: 'Bianco', lime: 'Lime' };
 const SYM = { fante: '🛡️', cavaliere: '🐎', cannone: '🐉', jolly: '⭐' };
 const SYMN = { fante: 'Fante', cavaliere: 'Cavaliere', cannone: 'Drago', jolly: 'Jolly' };
-const PHASES = { setup: 'Schieramento iniziale', reinforce: 'Rinforzi', attack: 'Attacco', defend: 'Difesa!', conquer: 'Conquista', fortify: 'Spostamento', over: 'Partita finita' };
+const PHASES = { setup: 'Schieramento iniziale', muster: 'Rinforzi di tutti', turn: 'Turno', reinforce: 'Rinforzi', attack: 'Attacco', waiting: 'Attende la difesa', conquer: 'Conquista', fortify: 'Spostamento', done: 'Ha finito', over: 'Partita finita' };
 const lum = h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
 const textOn = h => lum(h) > 0.6 ? '#111' : '#fff';
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
@@ -19,7 +19,7 @@ let MAP = null, ADJ = null, FACTIONS = {};
 let S = null;
 let sel = { src: null, tgt: null }, qty = 1, diceSel = 3, selCards = [], tab = 'obj', dragonMode = false;
 let seen = { attack: 0, move: 0, dragon: 0, log: 0 };
-let chat = [], unread = 0;
+let chat = [], unread = 0, dmTo = null; const dmUnread = {};
 let lastPlaced = [];
 const prefs = Object.assign({ sfx: true, music: false }, store.get('eld_prefs') || {});
 
@@ -33,7 +33,9 @@ function act(type, data = {}) {
 }
 const me = () => S && S.players[S.me];
 const isHost = () => S && me() && S.hostId === me().id;
-const myTurn = () => S && S.me !== undefined && S.current === S.me && !['over', 'lobby'].includes(S.phase) && !(S.phase === 'setup' && S.settings.placement === 'simultaneo');
+const MY = () => (S && S.phase === 'turn' && S.tp && S.tp[S.me]) || null;
+const myPh = () => !S ? null : S.phase === 'turn' ? (MY() ? MY().phase : 'watch') : S.phase;
+const myTurn = () => !!(MY() && MY().phase !== 'done');
 const mine = t => S.owner[t] === S.me;
 const allyOf = (a, b) => a === b || (!!S.settings.teams && S.players[a] && S.players[b] && S.players[a].team === S.players[b].team);
 const enemy = t => !allyOf(S.owner[t], S.me);
@@ -75,6 +77,7 @@ const Audio = (() => {
     place() { tone(520 + Math.random() * 60, ctx.currentTime, 0.08, 'triangle', 0.1); },
     dragon() { const t = ctx.currentTime; const f = noise(t, 1.2, 300, 0.45, 0.7); f.frequency.exponentialRampToValueAtTime(2500, t + 0.9); tone(70, t, 1.0, 'sawtooth', 0.12); },
     fanfare() { const t = ctx.currentTime; [[60, 0], [64, .15], [67, .3], [72, .45], [67, .7], [72, .85]].forEach(([n, d]) => { tone(midi(n), t + d, 0.4, 'sawtooth', 0.06); tone(midi(n - 12), t + d, 0.4, 'triangle', 0.1); }); },
+    news() { const t = ctx.currentTime; tone(midi(67), t, 0.25, 'triangle', 0.07); tone(midi(74), t + 0.12, 0.4, 'triangle', 0.07); },
     lose() { const t = ctx.currentTime; [67, 63, 60].forEach((n, k) => tone(midi(n), t + k * 0.2, 0.5, 'triangle', 0.12)); },
   };
   // musica: modo dorico su re, liuto pizzicato + bordone
@@ -200,6 +203,7 @@ async function loadMap() {
     <rect x="0" y="0" width="1600" height="1000" fill="url(#hatch)" pointer-events="none"/></g>`;
   h += `<g opacity=".8">${MAP.decorations.filter(d => !d.sea).map(d => `<use href="#d-${d.k}" class="deco" x="${d.x - 24 * d.s * .8}" y="${d.y - 20 * d.s * .8}" width="${48 * d.s * .8}" height="${40 * d.s * .8}"/>`).join('')}</g>`;
   h += `<g id="names">${MAP.territories.map(t => `<text class="tname" x="${t.x}" y="${t.y + 25}">${esc(t.name)}</text>`).join('')}</g>`;
+  h += `<g id="ghost" pointer-events="none"></g>`;
   h += `<g id="badges">${MAP.territories.map(t => `<g class="badge" id="b${t.id}" data-t="${t.id}"><circle cx="${t.x}" cy="${t.y}" r="13" fill="#fff"/><text x="${t.x}" y="${t.y + 1}">0</text></g>`).join('')}</g>`;
   h += `<g id="fx" pointer-events="none"></g>`;
   $('#map').innerHTML = h;
@@ -236,7 +240,7 @@ function focusMap() {
 function zoomFront() {
   if (!S || !S.owner) return;
   let ts = MAP.territories.filter(t => mine(t.id) && [...ADJ[t.id]].some(u => enemy(u)));
-  if (myTurn() && S.phase === 'attack') { const atk = ts.filter(t => S.armies[t.id] >= 2); if (atk.length) ts = atk; }
+  if (myTurn() && myPh() === 'attack') { const atk = ts.filter(t => S.armies[t.id] >= 2); if (atk.length) ts = atk; }
   if (!ts.length) return fitMap();
   const all = new Set(ts.map(t => t.id)); ts.forEach(t => ADJ[t.id].forEach(u => enemy(u) && all.add(u)));
   const pts = [...all].map(i => MAP.territories[i]);
@@ -288,6 +292,32 @@ function terrAt(x, y) { const n = document.elementsFromPoint(x, y).find(e => e.d
   addEventListener('resize', () => S && S.phase !== 'lobby' && fitMap());
 })();
 
+/* ---------- partita in diretta: cosa stanno selezionando gli altri ---------- */
+let ghosts = {};
+socket.on('cursor', c => { ghosts[c.i] = { ...c, at: Date.now() }; drawGhosts(); });
+function drawGhosts() {
+  const g = $('#ghost'); if (!g || !S || !S.owner) return;
+  let h = '';
+  for (const [k, c] of Object.entries(ghosts)) {
+    const i = +k;
+    if (i === S.me || Date.now() - c.at > 15000 || !S.tp || !S.tp[i] || S.tp[i].phase === 'done') continue;
+    const col = COLORS[S.players[i].color];
+    if (c.src !== null && c.src !== undefined) h += `<path d="${MAP.territories[c.src].d}" fill="none" stroke="${col}" stroke-width="5" stroke-dasharray="8 6" class="ghostline"/><path d="${MAP.territories[c.src].d}" fill="none" stroke="#fff" stroke-width="1.5" stroke-dasharray="8 6"/>`;
+    if (c.src !== null && c.src !== undefined && c.tgt !== null && c.tgt !== undefined) {
+      const A = MAP.territories[c.src], B = MAP.territories[c.tgt];
+      const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+      const ex = B.x - ux * 18, ey = B.y - uy * 18, sx = A.x + ux * 16, sy = A.y + uy * 16;
+      const mx = (sx + ex) / 2 - uy * 30, my = (sy + ey) / 2 + ux * 30;
+      const tip = `${ex},${ey} ${ex - ux * 14 - uy * 8},${ey - uy * 14 + ux * 8} ${ex - ux * 14 + uy * 8},${ey - uy * 14 - ux * 8}`;
+      const icon = c.mode === 'fortify' ? '🚶' : '⚔️';
+      h += `<path d="M${sx},${sy} Q${mx},${my} ${ex},${ey}" fill="none" stroke="#000" stroke-width="7" opacity=".35"/><path d="M${sx},${sy} Q${mx},${my} ${ex},${ey}" fill="none" stroke="${col}" stroke-width="4" class="ghostline"/>
+        <polygon points="${tip}" fill="${col}" stroke="#000" stroke-width="1"/><text x="${mx}" y="${my}" font-size="18" text-anchor="middle">${icon}</text>`;
+    }
+  }
+  g.innerHTML = h;
+}
+setInterval(drawGhosts, 3000);
+
 /* ---------- scheda informazioni (tieni premuto) ---------- */
 function showInfo(t) {
   if (!S || !S.owner) return;
@@ -326,7 +356,14 @@ function reachable(from) {
 async function onTerr(t) {
   if (!S || !S.owner) return;
   hideInfo();
-  const ph = S.phase;
+  if (S.phase === 'muster') {
+    const m = S.muster && S.muster[S.me];
+    if (!mine(t) || !m || m.ready) return showInfo(t);
+    const r = await act('reinforce', { t, n: qty === 'all' ? m.pending : Math.min(qty, m.pending) });
+    if (r.ok) Audio.play('place');
+    return;
+  }
+  const ph = myPh();
   if (ph === 'setup') {
     if (!mine(t)) return showInfo(t);
     if (S.settings.placement === 'turni' && S.current !== S.me) return toast('Aspetta il tuo turno di schieramento.');
@@ -336,10 +373,10 @@ async function onTerr(t) {
     if (r.ok) Audio.play('place');
     return;
   }
-  if (!myTurn()) return showInfo(t);
+  if (!myTurn() || ph === 'waiting') return showInfo(t);
   if (ph === 'reinforce') {
     if (!mine(t)) return showInfo(t);
-    const r = await act('reinforce', { t, n: qty === 'all' ? S.reinforce : qty });
+    const r = await act('reinforce', { t, n: qty === 'all' ? MY().reinforce : qty });
     if (r.ok) Audio.play('place');
     return;
   }
@@ -370,12 +407,20 @@ async function onTerr(t) {
 /* =========================================================================
    RENDER
    ========================================================================= */
+let lastCursorKey = '';
+function sendCursor() {
+  if (!myTurn()) return;
+  const key = `${sel.src}:${sel.tgt}:${myPh()}:${dragonMode}`;
+  if (key === lastCursorKey) return; lastCursorKey = key;
+  socket.emit('cursor', { src: sel.src, tgt: sel.tgt, mode: dragonMode ? 'dragon' : myPh() });
+}
 function render() {
   if (!S) return;
+  sendCursor();
   if (S.phase === 'lobby') return renderLobby();
   if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); if (MAP) { focusMap(); maybeFirstTutorial(); } }
   if (!MAP) return;
-  renderMap(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx();
+  renderMap(); drawGhosts(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); runNews(); saveSeen();
 }
 function hideOverlays() { $('#over').classList.remove('on'); $('#defend').classList.remove('on'); }
 
@@ -400,9 +445,9 @@ function renderLobby() {
   $('#lfacs').innerHTML = Object.entries(FACTIONS).map(([id, f]) => `<button class="fac ${me()?.faction === id ? 'sel' : ''}" data-f="${id}"><b>${f.icon} ${esc(f.name)}</b><span>${esc(f.desc)}</span></button>`).join('');
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => act('faction', { faction: b.dataset.f }));
   $('#sMode').value = st.mode; $('#sPlace').value = st.placement; $('#sTimer').value = String(st.turnSeconds); $('#sTeams').value = String(st.teams);
-  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions;
+  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions; $('#sSim').checked = !!st.simReinforce; $('#sTeamTurns').checked = st.teamTurns !== false; $('#lteamturns').style.display = st.teams ? '' : 'none';
   $('#sMode').disabled = !host || !!st.teams;
-  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac'].forEach(s => $(s).disabled = !host);
+  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac', '#sSim', '#sTeamTurns'].forEach(s => $(s).disabled = !host);
   $('#btnStart').style.display = host ? '' : 'none'; $('#btnBot').style.display = host && S.players.length < 12 ? '' : 'none';
   $('#btnStart').disabled = S.players.length < 2;
   $('#lwait').textContent = host
@@ -418,6 +463,8 @@ $('#sDef').onchange = e => act('settings', { settings: { defenderDice: e.target.
 $('#sEsc').onchange = e => act('settings', { settings: { escalating: e.target.checked } });
 $('#sLong').onchange = e => act('settings', { settings: { longFortify: e.target.checked } });
 $('#sFac').onchange = e => act('settings', { settings: { factions: e.target.checked } });
+$('#sSim').onchange = e => act('settings', { settings: { simReinforce: e.target.checked } });
+$('#sTeamTurns').onchange = e => act('settings', { settings: { teamTurns: e.target.checked } });
 $('#btnStart').onclick = () => act('start');
 $('#btnBot').onclick = () => act('addBot');
 $('#btnLeave').onclick = async () => { await act('leaveLobby'); store.set('eld_sess', null); location.href = location.pathname; };
@@ -431,10 +478,10 @@ $('#lchatsend').onclick = () => sendChat($('#lchatin'));
 $('#lchatin').onkeydown = e => { if (e.key === 'Enter') sendChat($('#lchatin')); };
 
 function renderMap() {
-  const highlight = new Set(), dim = (S.phase === 'attack' || S.phase === 'fortify') && myTurn() && sel.src !== null;
+  const highlight = new Set(), dim = (myPh() === 'attack' || myPh() === 'fortify') && myTurn() && sel.src !== null;
   if (myTurn() && sel.src !== null) {
-    if (S.phase === 'attack') ADJ[sel.src].forEach(u => enemy(u) && highlight.add(u));
-    if (S.phase === 'fortify') reachable(sel.src).forEach(u => highlight.add(u));
+    if (myPh() === 'attack') ADJ[sel.src].forEach(u => enemy(u) && highlight.add(u));
+    if (myPh() === 'fortify') reachable(sel.src).forEach(u => highlight.add(u));
   }
   if (myTurn() && dragonMode) S.owner.forEach((o, t) => { if (enemy(t) && [...ADJ[t]].some(mine)) highlight.add(t); });
   MAP.territories.forEach(t => {
@@ -456,23 +503,38 @@ function renderMap() {
   });
 }
 
+function activeNames() { return (S.active || []).filter(k => S.tp[k] && S.tp[k].phase !== 'done').map(k => S.players[k]); }
 function renderTop() {
-  const cp = S.players[S.current];
+  const act0 = activeNames();
+  const cp = S.phase === 'turn' ? (act0[0] || S.players[S.current]) : S.players[S.current];
   $('#tdot').style.background = cp ? COLORS[cp.color] : '#888';
   let who = '', ph = PHASES[S.phase] || '';
+  const myPa = (S.pendingAttacks || []).find(a => a.defender === S.me);
   if (S.phase === 'setup' && S.settings.placement === 'simultaneo') { who = 'Tutti schierano'; ph = `Pronti: ${S.players.filter(p => p.ready).length}/${S.players.length}`; }
+  else if (S.phase === 'setup') { who = S.current === S.me ? 'Tocca a te schierare!' : `Schiera ${cp?.name}`; }
+  else if (S.phase === 'muster') { const m = Object.values(S.muster || {}); who = S.muster?.[S.me] && !S.muster[S.me].ready ? 'Schiera i rinforzi!' : 'Rinforzi: tutti insieme'; ph = `Giro ${S.turnNo} · pronti ${m.filter(x => x.ready).length}/${m.length}`; }
   else if (S.phase === 'over') who = '🏆 ' + (S.winnerTeam ? `Squadra ${S.winnerTeam}` : (S.players[S.winner]?.name || ''));
-  else if (S.phase === 'defend' && S.pendingAttack) { who = S.pendingAttack.defender === S.me ? 'Difenditi!' : `${S.players[S.pendingAttack.defender].name} si difende…`; }
-  else { who = (S.current === S.me ? 'Tocca a te!' : `Turno di ${cp?.name}`) + (cp && (cp.bot || cp.autopilot) ? ' 🤖' : ''); ph += S.turnNo ? ` · giro ${S.turnNo}` : ''; }
+  else if (myPa) who = 'Difenditi!';
+  else if (S.teamSim) {
+    const team = cp ? cp.team : 0;
+    who = (S.players[S.me]?.team === team ? 'Tocca alla tua squadra!' : `Turno Squadra ${team}`);
+    ph = act0.map(p => p.name).join(', ') + ` · giro ${S.turnNo}`;
+  } else {
+    who = (myTurn() ? 'Tocca a te!' : `Turno di ${cp?.name}`) + (cp && (cp.bot || cp.autopilot) ? ' 🤖' : '');
+    const st = cp && S.tp[S.players.indexOf(cp)];
+    ph = (st ? PHASES[st.phase] || '' : '') + ` · giro ${S.turnNo}`;
+  }
   $('#twho').textContent = who; $('#tph').textContent = ph;
   const nc = (S.myCards || []).length; $('#ncards').style.display = nc ? '' : 'none'; $('#ncards').textContent = nc;
 }
 setInterval(() => {
+  const db = $('#defbar');
+  if (db && S) { const age = Date.now() - (+db.dataset.at + (S._recv - S.serverNow)); db.style.width = Math.max(0, 100 - age / 150) + '%'; }
   if (!S || S.timeLeft === null || S.timeLeft === undefined) { $('#timer').textContent = ''; return; }
   const left = Math.max(0, S.timeLeft - (Date.now() - S._recv)), s = Math.ceil(left / 1000);
   $('#timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   $('#timer').style.color = s <= 15 ? '#ff6b6b' : '';
-  const db = $('#defbar'); if (db) db.style.width = Math.max(0, left / 150) + '%';
+
 }, 200);
 
 function qtySeg(opts) { return `<div class="seg">${opts.map(([v, l]) => `<button data-q="${v}" class="${String(qty) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`; }
@@ -486,18 +548,34 @@ function renderPanel() {
       h = m.ready ? `<div class="msg">✅ Pronto! In attesa degli altri giocatori…</div>` :
         `<div class="msg">Tocca i tuoi territori per schierare. Ti restano <b>${m.pending}</b> armate.</div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}
          <div class="btns"><button id="undo" class="ghost">↩ Annulla</button><button class="primary" id="confirm" ${m.pending ? 'disabled' : ''}>Conferma schieramento</button></div>`;
-    } else if (myTurn()) h = `<div class="msg">Schiera <b>${S.setupCap}</b> armat${S.setupCap === 1 ? 'a' : 'e'} sui tuoi territori (in totale te ne restano ${m.pending}).</div>${qtySeg([[1, '+1'], [3, '+3']])}`;
+    } else if (S.current === S.me) h = `<div class="msg">Schiera <b>${S.setupCap}</b> armat${S.setupCap === 1 ? 'a' : 'e'} sui tuoi territori (in totale te ne restano ${m.pending}).</div>${qtySeg([[1, '+1'], [3, '+3']])}`;
     else h = `<div class="msg">${esc(S.players[S.current].name)} sta schierando… Ti restano ${m.pending} armate.</div>`;
   } else if (!m.alive) h = `<div class="msg">☠ Sei stato eliminato. Puoi continuare a guardare e chiacchierare.</div>`;
-  else if (S.phase === 'defend' && S.pendingAttack && S.pendingAttack.defender !== S.me) h = `<div class="msg">⚔️ ${esc(S.players[S.pendingAttack.defender].name)} sta scegliendo i dadi per difendersi…</div>`;
+  else if (S.phase === 'muster') {
+    const mm = S.muster && S.muster[S.me];
+    const all = Object.values(S.muster || {});
+    if (!mm) h = `<div class="msg">Gli altri stanno schierando i rinforzi…</div>`;
+    else if (mm.ready) h = `<div class="msg">✅ Rinforzi schierati. Pronti ${all.filter(x => x.ready).length}/${all.length}: si parte appena hanno finito tutti.</div>`;
+    else {
+      const ri = mm.info || {};
+      h = `<div class="msg">⚡ Rinforzi simultanei: schiera <b>${mm.pending}</b> armate. <span class="muted">(${ri.territories} territori${ri.continents?.length ? ' + bonus regni' : ''})</span></div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}`;
+      if ((S.myCards || []).length >= 3) h += `<div class="btns"><button id="opencards">🃏 Gioca un tris di carte</button></div>`;
+    }
+  }
+  else if (myPh() === 'waiting') {
+    const pa = (S.pendingAttacks || []).find(a => a.attacker === S.me);
+    h = `<div class="msg">⏳ ${pa ? esc(S.players[pa.defender].name) : 'Il difensore'} sta scegliendo i dadi per difendersi…</div>`;
+  }
   else if (!myTurn()) {
-    const cp = S.players[S.current];
-    h = `<div class="msg">Turno di <b>${esc(cp.name)}</b>${cp.bot || cp.autopilot ? ' 🤖' : ''} · ${PHASES[S.phase]}. Tieni premuto un territorio per i dettagli.</div>`;
-  } else if (S.phase === 'reinforce') {
-    const ri = S.reinforceInfo || {};
-    h = `<div class="msg">Hai <b>${S.reinforce}</b> armate da schierare. <span class="muted">(${ri.territories} territori${ri.continents?.length ? ' + bonus regni' : ''}${m.faction === 'umani' && S.settings.factions ? ' + 2 Umani' : ''})</span></div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}`;
+    const act0 = activeNames();
+    const done = (S.active || []).length && MY() && MY().phase === 'done';
+    const names = act0.map(p => `<b style="color:${COLORS[p.color]}">${esc(p.name)}</b>${p.bot || p.autopilot ? ' 🤖' : ''}`).join(', ');
+    h = `<div class="msg">${done ? '✅ Hai finito il turno. ' : ''}${act0.length > 1 ? 'Stanno giocando' : 'Sta giocando'} ${names || '…'}. Tieni premuto un territorio per i dettagli.</div>`;
+  } else if (myPh() === 'reinforce') {
+    const ri = MY().reinforceInfo || {};
+    h = `<div class="msg">Hai <b>${MY().reinforce}</b> armate da schierare. <span class="muted">(${ri.territories} territori${ri.continents?.length ? ' + bonus regni' : ''}${m.faction === 'umani' && S.settings.factions ? ' + 2 Umani' : ''})</span></div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}`;
     if ((S.myCards || []).length >= 3) h += `<div class="btns"><button id="opencards">🃏 Gioca un tris di carte</button></div>`;
-  } else if (S.phase === 'attack') {
+  } else if (myPh() === 'attack') {
     if (dragonMode) h = `<div class="msg">🐉 Tocca un territorio nemico confinante: il drago brucerà metà delle sue armate (max 5).</div><div class="btns"><button class="ghost" id="cancel">Annulla</button></div>`;
     else if (sel.src !== null && sel.tgt !== null) {
       const maxD = Math.min(3, S.armies[sel.src] - 1);
@@ -509,12 +587,12 @@ function renderPanel() {
       h = `<div class="msg">${sel.src !== null ? 'Ora tocca un nemico confinante.' : 'Tocca un tuo territorio (2+ armate) e poi un nemico confinante, oppure tocca direttamente il nemico.'}</div>
         <div class="btns">${S.settings.factions && m.dragons ? `<button class="fire" id="dragon">🐉 Drago (${m.dragons})</button>` : ''}<button id="endatk">Fine attacchi →</button><button id="endturn" class="ghost">Termina turno</button></div>`;
     }
-  } else if (S.phase === 'conquer') {
-    const c = S.conquer;
+  } else if (myPh() === 'conquer') {
+    const c = MY().conquer;
     h = `<div class="msg">🏴 Hai conquistato <b>${esc(tname(c.to))}</b>! Quante armate ci porti?</div>
       <div class="row" style="align-items:center"><input type="range" id="mv" min="${c.min}" max="${c.max}" value="${c.max}" style="flex:1"><b id="mvn" style="min-width:30px;text-align:center">${c.max}</b></div>
       <div class="btns"><button id="mvmin" class="ghost">Minimo (${c.min})</button><button class="primary" id="mvok">Conferma</button></div>`;
-  } else if (S.phase === 'fortify') {
+  } else if (myPh() === 'fortify') {
     if (sel.src !== null && sel.tgt !== null) {
       const mx = S.armies[sel.src] - 1;
       h = `<div class="msg">Sposta da <b>${esc(tname(sel.src))}</b> a <b>${esc(tname(sel.tgt))}</b></div>
@@ -522,9 +600,9 @@ function renderPanel() {
         <div class="btns"><button class="primary" id="fok">Sposta e termina il turno</button><button class="ghost" id="cancel" style="flex:0 0 52px;min-width:0">✕</button></div>`;
     } else h = `<div class="msg">Spostamento (facoltativo, uno solo): tocca un tuo territorio e poi ${S.settings.longFortify || m.faction === 'elfi' ? 'uno tuo collegato' : 'uno tuo confinante'}.</div><div class="btns"><button class="primary" id="endturn">Termina il turno</button></div>`;
   }
-  const cp = S.players[S.current];
-  if (isHost() && !myTurn() && cp && !cp.bot && !cp.autopilot && !cp.connected && !['over', 'setup'].includes(S.phase))
-    h += `<div class="btns"><button class="ghost" id="skip">🤖 Fai giocare il bot al posto di ${esc(cp.name)} (offline)</button></div>`;
+  const off = S.phase === 'turn' ? activeNames().filter(p => !p.bot && !p.autopilot && !p.connected) : [];
+  if (isHost() && off.length)
+    h += `<div class="btns"><button class="ghost" id="skip">🤖 Fai giocare il bot al posto di ${off.map(p => esc(p.name)).join(', ')} (offline)</button></div>`;
   P.innerHTML = h;
   P.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { qty = b.dataset.q === 'all' ? 'all' : +b.dataset.q; renderPanel(); });
   P.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { diceSel = +b.dataset.d; renderPanel(); });
@@ -542,24 +620,24 @@ function renderPanel() {
   on('reopen', () => { $('#over').dataset.shown = ''; renderOver(); });
   const mv = P.querySelector('#mv'); if (mv) mv.oninput = () => P.querySelector('#mvn').textContent = mv.value;
   on('mvok', () => act('moveIn', { n: +mv.value }));
-  on('mvmin', () => act('moveIn', { n: S.conquer.min }));
+  on('mvmin', () => act('moveIn', { n: MY().conquer.min }));
   on('fok', () => { const a = sel.src, b = sel.tgt; clearSel(); act('fortify', { from: a, to: b, n: +mv.value }); });
 }
 
 /* ---------- difesa ---------- */
 function renderDefend() {
-  const pa = S.pendingAttack, M = $('#defend');
-  if (S.phase !== 'defend' || !pa || pa.defender !== S.me) { M.classList.remove('on'); M.dataset.at = ''; return; }
-  if (M.dataset.at === String(pa.at)) return;
-  M.dataset.at = pa.at;
+  const pa = (S.pendingAttacks || []).find(a => a.defender === S.me), M = $('#defend');
+  if (!pa) { M.classList.remove('on'); M.dataset.at = ''; return; }
+  if (M.dataset.at === String(pa.id)) return;
+  M.dataset.at = pa.id;
   const maxD = Math.min(3, S.armies[pa.to]);
   $('#defbox').innerHTML = `<h2 style="text-align:center">⚔️ Sei attaccato!</h2>
     <div style="text-align:center"><b style="color:${COLORS[S.players[pa.attacker].color]}">${esc(S.players[pa.attacker].name)}</b> attacca <b>${esc(tname(pa.to))}</b> (${S.armies[pa.to]} armate) da ${esc(tname(pa.from))} con <b>${pa.dice}</b> ${pa.dice === 1 ? 'dado' : 'dadi'}.</div>
     <div class="muted" style="text-align:center">Con quanti dadi ti difendi? Più dadi = più possibilità, ma rischi più armate.</div>
     <div class="btns">${[1, 2, 3].map(d => `<button class="${d === maxD ? 'primary' : ''}" data-def="${d}" ${d > maxD ? 'disabled' : ''}>🎲 ${d}</button>`).join('')}</div>
-    <div style="height:6px;background:#101722;border-radius:4px;overflow:hidden"><div id="defbar" style="height:100%;background:#d7263d;width:100%;transition:width .2s linear"></div></div>`;
+    <div style="height:6px;background:#101722;border-radius:4px;overflow:hidden"><div id="defbar" data-at="${pa.at}" style="height:100%;background:#d7263d;width:100%;transition:width .2s linear"></div></div>`;
   M.classList.add('on'); vib([80, 50, 80]); Audio.play('hit');
-  M.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { M.classList.remove('on'); act('defend', { n: +b.dataset.def }); });
+  M.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { M.classList.remove('on'); act('defend', { n: +b.dataset.def, pa: pa.id }); });
 }
 
 /* ---------- fine partita ---------- */
@@ -621,7 +699,7 @@ function dragonFx(t, kill) {
 }
 function showDice(a) {
   const P = S.players, last = a.rolls[a.rolls.length - 1];
-  const head = `<div><b style="color:${COLORS[P[a.attacker].color]}">${esc(P[a.attacker].name)}</b> → ${esc(tname(a.to))} <b style="color:${COLORS[P[a.defender].color]}">(${esc(P[a.defender].name)})</b></div>`;
+  const head = `<div><span class="dot" style="width:11px;height:11px;background:${COLORS[P[a.attacker].color]}"></span> <b>${esc(P[a.attacker].name)}</b> → ${esc(tname(a.to))} <span class="dot" style="width:11px;height:11px;background:${COLORS[P[a.defender].color]}"></span> <b>${esc(P[a.defender].name)}</b></div>`;
   const D = $('#dice');
   const dieRow = (arr, cls, other, mod, final) => arr.map((v, k) => {
     const win = final && k < other.length && (cls === 'a' ? v > other[k] : v >= other[k]);
@@ -658,6 +736,62 @@ function runFx() {
 }
 
 /* =========================================================================
+   CRONACA EPICA E RIEPILOGO "MENTRE ERI VIA"
+   ========================================================================= */
+let newsQueue = [], newsShowing = false, seenNewsId = null;
+function runNews() {
+  const list = S.news || [];
+  const maxId = list.length ? list[list.length - 1].id : 0;
+  if (seenNewsId === null) { seenNewsId = maxId; return; }
+  for (const n of list) if (n.id > seenNewsId) newsQueue.push(n);
+  seenNewsId = Math.max(seenNewsId, maxId);
+  if (!newsShowing) showNextNews();
+}
+function showNextNews() {
+  const n = newsQueue.shift(); const el = $('#news');
+  if (!n) { newsShowing = false; el.classList.remove('on'); return; }
+  newsShowing = true; el.textContent = n.msg; el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+  Audio.play('news');
+  setTimeout(showNextNews, newsQueue.length > 2 ? 2200 : 4200);
+}
+const seenKey = () => 'eld_seen_' + S.code;
+let lastSeenSave = 0, recapChecked = false, hiddenAt = 0;
+function saveSeen(force) {
+  if (!S || !S.owner || document.visibilityState !== 'visible') return;
+  if (!force && Date.now() - lastSeenSave < 3000) return;
+  if (!recapChecked) return;
+  lastSeenSave = Date.now();
+  store.set(seenKey(), { at: Date.now(), mine: S.owner.map((o, t) => o === S.me ? t : -1).filter(t => t >= 0), newsId: (S.news || []).slice(-1)[0]?.id || 0, turnNo: S.turnNo, armies: me()?.armies || 0 });
+}
+function checkRecap() {
+  if (!S || !S.owner || S.phase === 'lobby') return;
+  const prev = store.get(seenKey());
+  recapChecked = true;
+  if (!prev || Date.now() - prev.at < 60000) { saveSeen(true); return; }
+  const nowMine = new Set(S.owner.map((o, t) => o === S.me ? t : -1).filter(t => t >= 0));
+  const lost = prev.mine.filter(t => !nowMine.has(t)), gained = [...nowMine].filter(t => !prev.mine.includes(t));
+  const news = (S.news || []).filter(n => n.id > prev.newsId).slice(-4);
+  const rounds = (S.turnNo || 0) - (prev.turnNo || 0);
+  if (!lost.length && !gained.length && !news.length && rounds <= 0) { saveSeen(true); return; }
+  const mins = Math.round((Date.now() - prev.at) / 60000);
+  const lostBy = lost.map(t => `${esc(tname(t))} <span class="muted">(ora di ${esc(S.players[S.owner[t]].name)})</span>`);
+  $('#recapbox').innerHTML = `<h2 style="text-align:center">📜 Mentre eri via</h2>
+    <div class="muted" style="text-align:center">${mins < 60 ? mins + ' minuti' : Math.round(mins / 60) + ' ore'} · ${rounds > 0 ? `${rounds} ${rounds === 1 ? 'giro' : 'giri'} giocati` : 'stesso giro'}</div>
+    ${lost.length ? `<div class="box"><b>🏴 Hai perso ${lost.length} territor${lost.length === 1 ? 'io' : 'i'}</b><span>${lostBy.slice(0, 5).join('<br>')}${lost.length > 5 ? '<br>…' : ''}</span></div>` : ''}
+    ${gained.length ? `<div class="box"><b>🏰 Hai conquistato ${gained.length} territor${gained.length === 1 ? 'io' : 'i'}</b><span class="muted">${gained.slice(0, 5).map(t => esc(tname(t))).join(', ')}</span></div>` : ''}
+    ${!lost.length && !gained.length ? '<div class="box">🛡️ I tuoi confini hanno retto: nessun territorio perso.</div>' : ''}
+    ${news.length ? `<div class="muted">Dalla cronaca:</div>${news.map(n => `<div class="box" style="padding:9px 12px">${esc(n.msg)}</div>`).join('')}` : ''}
+    <div class="muted" style="text-align:center">Ora hai ${me().territories} territori e ${me().armies} armate.</div>
+    <div class="btns"><button class="primary" id="recapOk">Torna alla battaglia ⚔️</button></div>`;
+  $('#recap').classList.add('on');
+  $('#recapOk').onclick = () => { $('#recap').classList.remove('on'); saveSeen(true); };
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { saveSeen(true); hiddenAt = Date.now(); }
+  else if (hiddenAt && Date.now() - hiddenAt > 60000) { recapChecked = false; setTimeout(checkRecap, 800); }
+});
+
+/* =========================================================================
    DRAWER: obiettivo, carte, chat, giocatori, diario, opzioni
    ========================================================================= */
 function openDrawer(t) { tab = t || tab; $('#drawer').classList.add('on'); renderDrawer(); }
@@ -687,23 +821,30 @@ function renderDrawer() {
     h += `<div class="muted">Rinforzi: 1 armata ogni 3 territori + bonus dei regni posseduti interamente.</div>`;
   } else if (tab === 'cards') {
     const cards = S.myCards || [];
-    const canTrade = myTurn() && S.phase === 'reinforce';
+    const canTrade = (myTurn() && myPh() === 'reinforce') || (S.phase === 'muster' && S.muster?.[S.me] && !S.muster[S.me].ready);
     h = S.settings.escalating ? `<div class="box"><span>Valore del prossimo tris: <b style="color:var(--gold)">${S.nextTrade}</b> armate (sale a ogni tris giocato).</span></div>`
       : `<div class="muted">Tris: 3 Draghi 🐉 = 4 · 3 Fanti 🛡️ = 6 · 3 Cavalieri 🐎 = 8 · uno per tipo = 10 · Jolly ⭐ + 2 uguali = 12</div>`;
     h += cards.length ? `<div class="cardgrid">${cards.map((c, i) => `<div class="gcard ${selCards.includes(i) ? 'sel' : ''} ${c.t >= 0 && S.owner[c.t] === S.me ? 'own' : ''}" data-ci="${i}"><div class="sym">${SYM[c.s]}</div><div class="tn">${c.t >= 0 ? esc(tname(c.t)) : 'JOLLY'}</div><div style="color:#6b5530;font-size:11px">${SYMN[c.s]}</div></div>`).join('')}</div>`
       : `<div class="muted">Non hai carte. Ne peschi una alla fine di ogni turno in cui conquisti almeno un territorio.</div>`;
-    if (cards.length) h += `<button class="primary" id="trade" ${canTrade && selCards.length === 3 ? '' : 'disabled'}>Gioca il tris selezionato</button><div class="muted">${canTrade ? 'Seleziona 3 carte.' : 'Puoi giocare un tris solo nella fase Rinforzi del tuo turno.'} Bordo verde = territorio tuo (+2 armate lì).</div>`;
+    if (cards.length) h += `<button class="primary" id="trade" ${canTrade && selCards.length === 3 ? '' : 'disabled'}>Gioca il tris selezionato</button><div class="muted">${canTrade ? 'Seleziona 3 carte.' : 'Puoi giocare un tris solo mentre schieri i rinforzi.'} Bordo verde = territorio tuo (+2 armate lì).</div>`;
   } else if (tab === 'chat') {
-    h = `<div class="chatlist" id="chatlist"></div>
-      <div class="reacts">${['👍', '😂', '😱', '😡', '🤝', '⚔️', '🐉', '👑', '🙏', '💀'].map(e => `<button data-re="${e}">${e}</button>`).join('')}</div>
-      <div class="chatin"><input id="chatin" maxlength="240" placeholder="Messaggio… (alleanze, minacce, scuse)"><button id="chatsend" class="primary">➤</button></div>`;
+    const others = S.players.filter((p, i) => i !== S.me && !p.bot);
+    if (dmTo && !others.some(p => p.id === dmTo)) dmTo = null;
+    const dmName = dmTo ? S.players.find(p => p.id === dmTo).name : '';
+    h = `<div class="dmbar"><button data-dm="" class="${dmTo ? '' : 'on'}">📢 Tutti</button>${others.map(p => `<button data-dm="${esc(p.id)}" class="${dmTo === p.id ? 'on' : ''}"><span class="dot" style="width:10px;height:10px;background:${COLORS[p.color]}"></span> ${esc(p.name)}${dmUnread[p.id] ? ` <span class="tag" style="background:var(--accent)">${dmUnread[p.id]}</span>` : ''}</button>`).join('')}</div>
+      ${dmTo ? `<div class="muted">🔒 Conversazione privata con <b>${esc(dmName)}</b>: gli altri non la vedono.</div>` : ''}
+      <div class="chatlist" id="chatlist"></div>
+      <div class="reacts">${(dmTo ? ['🤝 Tregua?', '⚔️ Alleanza?', '🙏 Non attaccarmi', '🎯 Attacchiamo insieme', '😈 Patto rotto'] : ['👍', '😂', '😱', '😡', '🤝', '⚔️', '🐉', '👑', '🙏', '💀']).map(e => `<button data-re="${esc(e)}" style="${dmTo ? 'font-size:13px' : ''}">${esc(e)}</button>`).join('')}</div>
+      <div class="chatin"><input id="chatin" maxlength="240" placeholder="${dmTo ? 'Messaggio privato a ' + esc(dmName) + '…' : 'Messaggio a tutti… (alleanze, minacce, scuse)'}"><button id="chatsend" class="primary">➤</button></div>`;
   } else if (tab === 'players') {
     h = `<table><tr><th></th><th>Giocatore</th><th>Terr.</th><th>Armate</th><th>🃏</th></tr>${S.players.map((p, i) => {
       const f = S.settings.factions && FACTIONS[p.faction];
       return `<tr style="${p.alive ? '' : 'opacity:.4'}"><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td>${i === S.current ? '▶ ' : ''}${esc(p.name)}${i === S.me ? ' (tu)' : ''}${f ? ' ' + f.icon : ''}${S.settings.teams ? ` <span class="tag">Sq.${p.team}</span>` : ''}${p.alive ? '' : ' ☠'}${p.left ? ' 🏳' : ''}${p.autopilot && !p.bot ? ' 🤖' : ''}${p.connected || p.bot ? '' : ' 📴'}</td><td>${p.territories}</td><td>${p.armies}</td><td>${p.cards}</td></tr>`;
     }).join('')}</table>`;
   } else if (tab === 'log') {
-    h = `<div class="log">${S.log.slice().reverse().map(l => `<div>${esc(l.msg)}</div>`).join('')}</div>`;
+    const nw = (S.news || []).slice().reverse();
+    h = `<h3>📯 Cronaca di Eldoria</h3><div class="log">${nw.length ? nw.map(l => `<div style="border-left:3px solid var(--gold)">${esc(l.msg)}</div>`).join('') : '<div class="muted">Ancora nessuna impresa degna di nota.</div>'}</div>
+      <details><summary class="muted" style="cursor:pointer;padding:6px 0">Diario dettagliato delle mosse</summary><div class="log">${S.log.slice().reverse().map(l => `<div>${esc(l.msg)}</div>`).join('')}</div></details>`;
   } else if (tab === 'opts') {
     const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     h = `<label class="check"><input type="checkbox" id="oSfx" ${prefs.sfx ? 'checked' : ''}><span>🔊 Effetti sonori</span></label>
@@ -717,7 +858,7 @@ function renderDrawer() {
       ${S.phase !== 'over' && m.alive && !m.left ? '<button class="danger" id="forfeit">🏳 Abbandona la partita</button>' : ''}`;
   }
   B.innerHTML = h;
-  if (tab === 'chat') { renderChatInto($('#chatlist')); const i = $('#chatin'); $('#chatsend').onclick = () => sendChat(i); i.onkeydown = e => { if (e.key === 'Enter') sendChat(i); }; B.querySelectorAll('[data-re]').forEach(b => b.onclick = () => sendChat(null, b.dataset.re)); B.scrollTop = B.scrollHeight; }
+  if (tab === 'chat') { B.querySelectorAll('[data-dm]').forEach(b => b.onclick = () => { dmTo = b.dataset.dm || null; if (dmTo) dmUnread[dmTo] = 0; renderDrawer(); }); renderChatInto($('#chatlist')); const i = $('#chatin'); $('#chatsend').onclick = () => sendChat(i); i.onkeydown = e => { if (e.key === 'Enter') sendChat(i); }; B.querySelectorAll('[data-re]').forEach(b => b.onclick = () => sendChat(null, b.dataset.re)); B.scrollTop = B.scrollHeight; }
   B.querySelectorAll('[data-ci]').forEach(e => e.onclick = () => { const i = +e.dataset.ci; selCards = selCards.includes(i) ? selCards.filter(x => x !== i) : [...selCards, i].slice(-3); renderDrawer(); });
   const on = (id, f) => { const e = B.querySelector('#' + id); if (e) e.onclick = f; };
   on('trade', async () => { const r = await act('trade', { cards: selCards }); if (r.ok) { selCards = []; $('#drawer').classList.remove('on'); Audio.play('win'); } });
@@ -734,7 +875,10 @@ function renderDrawer() {
 const onlyEmoji = s => /^(\p{Extended_Pictographic}|️|‍|\s){1,6}$/u.test(s);
 function renderChatInto(el, limit = 120) {
   if (!el || !S) return;
-  el.innerHTML = chat.slice(-limit).map(m => {
+  const myId = S.players[S.me]?.id;
+  const inLobby = el.id === 'lchat';
+  const list = chat.filter(m => inLobby ? !m.to : (dmTo ? (m.to && ((m.from === myId && m.to === dmTo) || (m.from === dmTo && m.to === myId))) : !m.to));
+  el.innerHTML = list.slice(-limit).map(m => {
     const p = S.players.find(x => x.id === m.from); const mineM = p && S.players[S.me] && p.id === S.players[S.me].id;
     return `<div class="cmsg ${mineM ? 'me' : ''} ${onlyEmoji(m.text) ? 'big' : ''}">${mineM ? '' : `<div class="who" style="color:${p ? COLORS[p.color] : '#aaa'}">${esc(p ? p.name : 'Ex giocatore')}</div>`}${esc(m.text)}</div>`;
   }).join('') || '<div class="muted">Nessun messaggio. Rompi il ghiaccio!</div>';
@@ -742,15 +886,17 @@ function renderChatInto(el, limit = 120) {
 }
 function sendChat(input, text) {
   const t = (text ?? input.value).trim(); if (!t) return;
-  socket.emit('chat', { text: t }, r => { if (r && !r.ok) toast(r.error); });
+  const inLobby = input && input.id === 'lchatin';
+  socket.emit('chat', { text: t, to: inLobby ? null : dmTo }, r => { if (r && !r.ok) toast(r.error); });
   if (input) input.value = '';
 }
 socket.on('chatHistory', list => { chat = list; if (S) { renderDrawer(); if (S.phase === 'lobby') renderChatInto($('#lchat'), 30); } });
 socket.on('chat', m => {
   chat.push(m); if (chat.length > 200) chat.shift();
   const mineM = S && S.players[S.me] && m.from === S.players[S.me].id;
-  const viewing = S && (S.phase === 'lobby' || ($('#drawer').classList.contains('on') && tab === 'chat'));
-  if (!mineM && !viewing) { unread++; const p = S && S.players.find(x => x.id === m.from); toast(`💬 ${p ? p.name : ''}: ${m.text}`, 3000); }
+  const conv = m.to ? (mineM ? m.to : m.from) : null;
+  const viewing = S && ((S.phase === 'lobby' && !m.to) || ($('#drawer').classList.contains('on') && tab === 'chat' && dmTo === conv));
+  if (!mineM && !viewing) { unread++; if (conv) dmUnread[conv] = (dmUnread[conv] || 0) + 1; const p = S && S.players.find(x => x.id === m.from); toast(`${m.to ? '🔒' : '💬'} ${p ? p.name : ''}: ${m.text}`, 3500); }
   if (!mineM) Audio.play('chat');
   if (S && S.phase === 'lobby') renderChatInto($('#lchat'), 30); else renderDrawer();
 });
@@ -807,19 +953,23 @@ socket.on('state', st => {
   if (prev && st.phase === 'setup' && prev.armies) st.armies.forEach((n, t) => { if (st.owner[t] === st.me) for (let k = prev.armies[t]; k < n; k++) lastPlaced.push(t); });
   if (prev && prev.phase !== 'lobby' && st.phase === 'lobby') { seen = { attack: 0, move: 0, dragon: 0 }; $('#over').dataset.shown = ''; }
   S = st;
-  if (!prev || prev.current !== S.current || (prev.phase !== S.phase && !['attack', 'conquer', 'defend'].includes(prev.phase))) clearSel();
-  const myTurnNow = S.current === S.me && ['reinforce'].includes(S.phase);
-  if (prev && myTurnNow && (prev.current !== S.current || prev.phase !== 'reinforce')) { toast('⚔️ È il tuo turno!'); vib(200); Audio.play('turn'); }
+  const prevMine = prev && prev.phase === 'turn' && prev.tp && prev.tp[prev.me];
+  const nowMine = MY();
+  if (!nowMine || !prevMine || (prev.turnNo !== S.turnNo) || (prev.active || []).join() !== (S.active || []).join()) { if (!(nowMine && prevMine)) clearSel(); }
+  if (nowMine && nowMine.phase !== 'done' && (!prevMine || prev.turnNo !== S.turnNo || (prev.active || []).join() !== (S.active || []).join())) { toast(S.teamSim ? '⚔️ Tocca alla tua squadra!' : '⚔️ È il tuo turno!'); vib(200); Audio.play('turn'); ghosts = {}; }
+  if (prev && S.phase === 'muster' && prev.phase !== 'muster' && S.muster?.[S.me]) { toast('⚡ Tutti schierano i rinforzi!'); vib(120); Audio.play('turn'); }
   if (prev && S.phase === 'setup' && S.settings.placement === 'turni' && S.current === S.me && prev.current !== S.me) { Audio.play('turn'); vib(120); }
   if (prev && prev.phase === 'lobby' && S.phase === 'setup') Audio.play('fanfare');
+  if (prev && (prev.active || []).join() !== (S.active || []).join()) ghosts = {};
   if (sel.src !== null && S.owner && S.owner[sel.src] !== S.me) clearSel();
-  if (sel.tgt !== null && S.phase === 'attack' && S.owner[sel.tgt] === S.me) { sel = { src: sel.tgt, tgt: null }; if (S.armies[sel.src] < 2) clearSel(); }
-  if (sel.src !== null && S.phase === 'attack' && S.armies[sel.src] < 2) clearSel();
-  if (dragonMode && (S.phase !== 'attack' || !me().dragons)) dragonMode = false;
+  if (sel.tgt !== null && myPh() === 'attack' && S.owner[sel.tgt] === S.me) { sel = { src: sel.tgt, tgt: null }; if (S.armies[sel.src] < 2) clearSel(); }
+  if (sel.src !== null && myPh() === 'attack' && S.armies[sel.src] < 2) clearSel();
+  if (dragonMode && (myPh() !== 'attack' || !me().dragons)) dragonMode = false;
   const elim = S.log.filter(l => l.msg.startsWith('☠')).length;
   if (prev && elim > (seen.elim || 0)) Audio.play('lose');
   seen.elim = elim;
   render();
+  if (!recapChecked && S.phase !== 'lobby' && MAP) setTimeout(checkRecap, 600);
 });
 socket.on('disconnect', () => toast('Connessione persa, riconnessione…', 4000));
 
