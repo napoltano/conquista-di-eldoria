@@ -21,6 +21,8 @@ Gioco di strategia e conquista in stile Risiko, online, da **2 a 12 giocatori**,
 - **Cronaca epica**: un narratore annuncia le imprese (regni conquistati, battaglie sanguinose, eliminazioni, rimonte).
 - **Diplomazia segreta**: messaggi privati tra due giocatori, con frasi rapide (tregua, alleanza, patto rotto).
 - **"Mentre eri via"**: al rientro, un riepilogo dei territori persi e conquistati e delle notizie principali.
+- **Scommesse sulle battaglie**: mentre aspetti punti oro finto (10, 25 o 50) sull'attacco che un altro sta preparando. Le quote dipendono dalle armate in campo; a fine partita c'è il "miglior oracolo".
+- **Prepara i rinforzi**: mentre aspetti pianifichi dove mettere le armate; quando tocca a te vengono schierate in automatico.
 - **Notifiche** anche quando ti conquistano un territorio o ricevi un messaggio privato; timer di 90 secondi proposto in automatico con più di 6 giocatori.
 
 ## Regole (Risiko classico, adattato a 12 giocatori)
@@ -67,7 +69,11 @@ Adattamenti per giocare in tanti: mappa da 72 territori; con più di 6 giocatori
 
 Ogni volta che il codice su GitHub cambia, Render aggiorna il gioco da solo.
 
-### Consigliato: non perdere le partite (Upstash, gratis)
+### Salvataggio delle partite
+
+Il `render.yaml` crea anche un database **Render Key Value** gratuito (`eldoria-salvataggi`) e lo collega da solo al gioco con la variabile `REDIS_URL`: le partite sopravvivono quando il server si addormenta o si riavvia. Il Key Value gratuito tiene i dati in memoria: in rari casi di manutenzione di Render possono andare persi.
+
+### Alternativa: Upstash (gratis, dati su disco)
 
 Il piano gratuito di Render spegne il server dopo 15 minuti senza nessuno collegato e cancella i file. Per salvare partite e notifiche:
 
@@ -81,6 +87,7 @@ Il primo accesso dopo un periodo di inattività può richiedere circa 30 secondi
 
 | Variabile | A cosa serve |
 |---|---|
+| `REDIS_URL` | Salvataggio su un Redis qualsiasi (impostata in automatico dal render.yaml) |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Salvataggio delle partite su Upstash Redis |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Chiavi delle notifiche push (se mancano vengono generate e salvate da sole) |
 | `DATA_FILE` | Percorso del file di salvataggio se non usi Upstash |

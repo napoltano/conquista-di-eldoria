@@ -161,3 +161,6 @@ th{color:var(--muted);font-weight:600}
 .dmbar{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;flex:none}
 .dmbar button{flex:none;padding:6px 10px;font-size:13px;background:var(--panel);display:flex;align-items:center;gap:5px;white-space:nowrap}
 .dmbar button.on{background:var(--panel2);color:var(--gold);outline:1px solid var(--gold)}
+
+.betbox{background:linear-gradient(160deg,#2a2240,#1b1630);border:1px solid #6b5aa8;border-radius:12px;padding:9px 11px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.betbox .row button{flex:none;padding:9px 12px}

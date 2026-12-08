@@ -250,7 +250,9 @@ class Game {
       p.alive = true; p.cards = [];
       if (!this.settings.factions) p.faction = null;
       p.dragons = this.settings.factions ? (p.faction === 'fuoco' ? 2 : 1) : 0;
+      p.gold = 100;
     });
+    this.bets = []; this.betResults = [];
     // ordine dei turni: per giocatore, oppure per squadra se i compagni giocano insieme
     this.teamSim = !!(T && this.settings.teamTurns);
     this.units = this.teamSim ? [...new Set(this.players.map(p => p.team))] : this.players.map((_, i) => i);
@@ -398,6 +400,7 @@ class Game {
 
   // ------------- giri e turni -------------
   startRound() {
+    this.players.forEach(p => { if ((p.gold ?? 100) < 10) p.gold = (p.gold || 0) + 10; });
     if (this.settings.simReinforce) return this.startMuster();
     this.startUnit();
   }
@@ -474,6 +477,7 @@ class Game {
     const st = this.tp[i];
     if (!st || st.phase === 'done') return;
     if (st.conquered) { this.drawCard(i); if (this.fac(i) === 'nomadi' && st.conquered >= 3) this.drawCard(i); }
+    this.settleBets(b => b.attacker === i, false);
     st.phase = 'done';
     this.bump();
     if (this.phase !== 'turn') return;
@@ -617,6 +621,7 @@ class Game {
     this.armies[from] -= minMove; this.armies[to] += minMove;
     this.lastMove = { from, to, n: minMove, at: Date.now(), owner: i };
     this.conquests = (this.conquests || []).concat([{ t: to, from: defender, by: i, at: Date.now() }]).slice(-30);
+    this.settleBets(b => b.attacker === i && b.to === to, true);
     st.conquer = { from, to, min: minMove, max: minMove + this.armies[from] - 1 };
     st.phase = 'conquer';
     this.continentNews();
@@ -796,6 +801,60 @@ class Game {
     return { ok: true };
   }
 
+  // ------------- scommesse degli spettatori -------------
+  // probabilità che un attacco "fino in fondo" da from conquisti to (simulazione rapida)
+  winProb(from, to) {
+    const A = this.armies[from], D = this.armies[to];
+    if (A < 2) return 0;
+    let wins = 0; const N = 400;
+    for (let k = 0; k < N; k++) {
+      let a = A, d = D;
+      while (a > 1 && d > 0) {
+        const ad = Math.min(3, a - 1), dd = Math.min(3, d);
+        const x = rollN(ad, Math.random), y = rollN(dd, Math.random);
+        for (let j = 0; j < Math.min(ad, dd); j++) { if (x[j] > y[j]) d--; else a--; }
+      }
+      if (d === 0) wins++;
+    }
+    return Math.min(0.97, Math.max(0.03, wins / N));
+  }
+  odds(from, to) {
+    const p = this.winProb(from, to);
+    const r = v => Math.round(Math.min(8, Math.max(1.1, v)) * 10) / 10;
+    return { p, yes: r(0.92 / p), no: r(0.92 / (1 - p)) };
+  }
+  placeBet(id, attacker, from, to, yes, stake) {
+    const b = this.idx(id);
+    if (this.phase !== 'turn') return this.err('Si scommette durante i turni di gioco.');
+    if (b < 0) return this.err('Giocatore sconosciuto.');
+    if (this.isActive(b)) return this.err('Mentre giochi il tuo turno non puoi scommettere.');
+    if (!this.isActive(attacker)) return this.err('Quel giocatore non sta attaccando.');
+    if (this.owner[from] !== attacker || !ADJ[from].has(to) || this.ally(this.owner[to], attacker)) return this.err('Attacco non valido.');
+    stake = Math.floor(stake);
+    const pl = this.players[b];
+    if (![10, 25, 50].includes(stake)) return this.err('Puntata non valida.');
+    if ((pl.gold || 0) < stake) return this.err('Non hai abbastanza oro.');
+    if (this.bets.some(x => x.bettor === b && x.attacker === attacker && x.to === to)) return this.err('Hai già scommesso su questa battaglia.');
+    const o = this.odds(from, to);
+    const mult = yes ? o.yes : o.no;
+    pl.gold -= stake;
+    this.bets.push({ id: (this.betSeq = (this.betSeq || 0) + 1), bettor: b, attacker, to, yes: !!yes, stake, mult, at: Date.now() });
+    this.bump();
+    return { ok: true, mult };
+  }
+  settleBets(filter, conquered) {
+    const rest = [];
+    for (const bt of this.bets || []) {
+      if (!filter(bt)) { rest.push(bt); continue; }
+      const win = bt.yes === conquered;
+      const amount = win ? Math.floor(bt.stake * bt.mult) : 0;
+      if (win) this.players[bt.bettor].gold += amount;
+      this.betResults.push({ bettor: bt.bettor, win, amount, stake: bt.stake, to: bt.to, at: Date.now() });
+    }
+    this.bets = rest;
+    if (this.betResults.length > 40) this.betResults = this.betResults.slice(-40);
+  }
+
   // ------------- timer -------------
   timeLeft() {
     const s = this.settings.turnSeconds;
@@ -834,7 +893,9 @@ class Game {
         cards: p.cards.length, territories: this.owner ? this.terrCount(i) : 0,
         armies: this.owner ? this.armies.reduce((s, a, t) => s + (this.owner[t] === i ? a : 0), 0) : 0,
         pending: this.pending ? this.pending[i] : 0, ready: this.setupReady ? this.setupReady[i] : false,
+        gold: p.gold ?? 100,
       })),
+      bets: this.bets || [], betResults: (this.betResults || []).slice(-10),
       log: this.log.slice(-60), news: this.news.slice(-30),
       current: this.current, active: this.active, tp: tpPub, turnNo: this.turnNo, teamSim: !!this.teamSim,
       muster: this.muster ? Object.fromEntries(Object.entries(this.muster).map(([k, v]) => [k, { pending: v.pending, ready: v.ready, info: v.info }])) : null,
