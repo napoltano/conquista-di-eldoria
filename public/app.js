@@ -666,9 +666,9 @@ function renderLobby() {
   $('#lfacs').innerHTML = Object.entries(FACTIONS).map(([id, f]) => `<button class="fac ${me()?.faction === id ? 'sel' : ''}" data-f="${id}"><b>${f.icon} ${esc(f.name)}</b><span>${esc(f.desc)}</span></button>`).join('');
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => act('faction', { faction: b.dataset.f }));
   $('#sMode').value = st.mode; $('#sPlace').value = st.placement; $('#sTimer').value = String(st.turnSeconds); $('#sTeams').value = String(st.teams);
-  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions; $('#sSim').checked = !!st.simReinforce; $('#sShop').checked = st.shop !== false; $('#sEvents').checked = st.events !== false; $('#sBet').value = String(st.betSeconds ?? 30); $('#sTeamTurns').checked = st.teamTurns !== false; $('#lteamturns').style.display = st.teams ? '' : 'none';
+  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions; $('#sSim').checked = !!st.simReinforce; $('#sShop').checked = st.shop !== false; $('#sEvents').checked = st.events !== false; $('#sBet').value = String(st.betSeconds ?? 30); $('#sPeace').value = st.peace || '3-3'; $('#sTeamTurns').checked = st.teamTurns !== false; $('#lteamturns').style.display = st.teams ? '' : 'none';
   $('#sMode').disabled = !host || !!st.teams;
-  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac', '#sSim', '#sTeamTurns', '#sShop', '#sBet', '#sEvents'].forEach(s => $(s).disabled = !host);
+  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac', '#sSim', '#sTeamTurns', '#sShop', '#sBet', '#sEvents', '#sPeace'].forEach(s => $(s).disabled = !host);
   $('#btnStart').style.display = host ? '' : 'none'; $('#btnBot').style.display = host && S.players.length < 12 ? '' : 'none';
   $('#btnStart').disabled = S.players.length < 2;
   $('#lwait').textContent = host
@@ -686,6 +686,7 @@ $('#sLong').onchange = e => act('settings', { settings: { longFortify: e.target.
 $('#sFac').onchange = e => act('settings', { settings: { factions: e.target.checked } });
 $('#sEvents').onchange = e => act('settings', { settings: { events: e.target.checked } });
 $('#sShop').onchange = e => act('settings', { settings: { shop: e.target.checked } });
+$('#sPeace').onchange = e => act('settings', { settings: { peace: e.target.value } });
 $('#sBet').onchange = e => act('settings', { settings: { betSeconds: +e.target.value } });
 $('#sSim').onchange = e => act('settings', { settings: { simReinforce: e.target.checked } });
 $('#sTeamTurns').onchange = e => act('settings', { settings: { teamTurns: e.target.checked } });
@@ -1386,7 +1387,7 @@ function renderDiplomacy() {
       <div class="btns">${pend ? '<span class="muted">⏳ inviata</span>' : `<button data-prop="${esc(S.players[i].id)}:public">📜 Pubblico</button><button data-prop="${esc(S.players[i].id)}:secret">🕯️ Segreto</button>`}</div></div>`; }).join('') : '<div class="muted">Sei già alleato con tutti.</div>');
   const pubs = (S.pacts || []).filter(p => !p.mine);
   if (pubs.length) h += `<h3>🌍 Alleanze note</h3>` + pubs.map(p => `<div class="muted">${(PACTS[p.type] || {}).icon || '📜'} ${esc(pn(p.a))} + ${esc(pn(p.b))}${p.exposed ? ' (patto segreto scoperto)' : ''}</div>`).join('');
-  h += `<details><summary class="muted" style="cursor:pointer;padding:6px 0">Regole dei patti</summary>${pactBox('public')}${pactBox('secret')}<div class="muted">🕊️ Se tutti i giocatori rimasti sono alleati tra loro da almeno ${S.pactRounds || 2} giri, la partita finisce in pace e vincono tutti insieme.</div></details>`;
+  h += `<details><summary class="muted" style="cursor:pointer;padding:6px 0">Regole dei patti</summary>${pactBox('public')}${pactBox('secret')}<div class="muted">${S.peaceMin ? `🕊️ Se restano almeno ${S.peaceMin} giocatori e sono tutti alleati tra loro da almeno ${S.pactRounds} giri, la partita finisce in pace e vincono tutti insieme.` : '🕊️ In questa partita la Pace di Eldoria è disattivata: vince solo chi conquista.'}</div></details>`;
   return h;
 }
 function bindDiplomacy(B) {

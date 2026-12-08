@@ -40,7 +40,7 @@ Dal menu 🤝 si propone un patto a un altro giocatore (anche ai bot, che decido
 - Attaccare un alleato (anche con grifoni, drago o galeone) **rompe il patto**: è un tradimento, annunciato a tutti.
 - Un patto segreto può essere **reso pubblico** in qualsiasi momento; un'alleanza si può anche **sciogliere** senza penalità.
 - Quando un patto pubblico viene stretto o reso pubblico suona la **tromba** e si srotola una **pergamena** per tutti; i firmatari vedono le loro condizioni (bonus e penalità). I patti segreti li vedono solo i due alleati.
-- **Pace di Eldoria** 🕊️: se tutti i giocatori rimasti sono alleati tra loro da almeno 2 giri, la partita finisce e vincono tutti insieme.
+- **Pace di Eldoria** 🕊️: se restano almeno 3 giocatori e sono tutti alleati tra loro da almeno 3 giri, la partita finisce e vincono tutti insieme. L'host può cambiarla nella lobby (2 giocatori/2 giri, 4 giocatori/5 giri, oppure disattivata).
 
 ### Eventi straordinari 🐙🌋
 Dal secondo giro, all'inizio di ogni turno c'è il **5%** di probabilità che arrivi un evento (si può disattivare nella lobby):

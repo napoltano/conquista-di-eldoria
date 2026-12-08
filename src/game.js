@@ -105,6 +105,7 @@ const DEFAULT_SETTINGS = {
   simReinforce: false,   // rinforzi simultanei: a inizio giro tutti schierano insieme
   map: 'eldoria',
   teamTurns: true,       // in squadra i compagni giocano il turno contemporaneamente
+  peace: '3-3',          // Pace di Eldoria: 'minGiocatori-giri' oppure 'off'
   shop: true,            // bottega con truppe speciali comprate con l'oro
   betSeconds: 30,        // finestra di scommesse prima di ogni nuova battaglia
   events: true,          // eventi straordinari (5% a ogni turno)
@@ -237,6 +238,7 @@ class Game {
     if (s.map && MAP_LIST.some(m => m.id === s.map)) { this.settings.map = s.map; this.rebind(); }
     if (s.turnSeconds !== undefined) { this.settings.turnSeconds = Math.max(0, Math.min(600, Number(s.turnSeconds) || 0)); this.settings.timerTouched = true; }
     for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns', 'shop', 'events']) if (s[k] !== undefined) this.settings[k] = !!s[k];
+    if (s.peace !== undefined && ['2-2', '3-3', '4-5', 'off'].includes(s.peace)) this.settings.peace = s.peace;
     if (s.betSeconds !== undefined && [0, 10, 20, 30].includes(Number(s.betSeconds))) this.settings.betSeconds = Number(s.betSeconds);
     if (s.simReinforce !== undefined) { this.settings.simReinforce = !!s.simReinforce; this.settings.simTouched = true; }
     if (s.teams !== undefined) {
@@ -1269,14 +1271,21 @@ class Game {
     this.alliances = (this.alliances || []).filter(al => this.players[al.a].alive && this.players[al.b].alive);
     // pace: tutti i sopravvissuti alleati tra loro da almeno PEACE_ROUNDS giri
     const alive = this.players.map((p, k) => k).filter(k => this.players[k].alive);
-    if (alive.length >= 2 && !this.settings.teams) {
+    const [pMin, pRounds] = this.peaceRule();
+    if (pMin && alive.length >= pMin && !this.settings.teams) {
       let ok = true;
       for (let x = 0; x < alive.length && ok; x++) for (let y = x + 1; y < alive.length && ok; y++) {
         const al = this.allianceOf(alive[x], alive[y]);
-        if (!al || (this.turnNo || 0) - al.since < PEACE_ROUNDS) ok = false;
+        if (!al || (this.turnNo || 0) - al.since < pRounds) ok = false;
       }
       if (ok) { this.peace = alive; this.win(alive[0]); }
     }
+  }
+  peaceRule() {
+    const v = this.settings.peace || '3-3';
+    if (v === 'off') return [0, 0];
+    const [a, b] = v.split('-').map(Number);
+    return [a || 3, b || PEACE_ROUNDS];
   }
   pactsView(me) {
     const vis = al => al.type === 'public' || al.exposed || al.a === me || al.b === me;
@@ -1387,7 +1396,7 @@ class Game {
         gold: p.gold ?? 100, items: p.items || {}, look: p.look || null, profileId: p.profileId || null,
       })),
       bets: this.bets || [], betResults: (this.betResults || []).slice(-10),
-      peace: this.peace || null, pactRounds: PEACE_ROUNDS,
+      peace: this.peace || null, pactRounds: this.peaceRule()[1], peaceMin: this.peaceRule()[0],
       paused: this.paused || null, final: this.final || null,
       event: this.event, lastEventStrike: this.lastEventStrike, lastEventFight: this.lastEventFight, lastEventNote: this.lastEventNote,
       log: this.log.slice(-60), news: this.news.slice(-30),
