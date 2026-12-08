@@ -1,0 +1,20 @@
+{
+  "name": "conquista-di-eldoria",
+  "version": "2.0.0",
+  "description": "Gioco di strategia e conquista multigiocatore online (2-12 giocatori) in un mondo fantasy",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "sim": "node tools/sim.js 12",
+    "test": "node tools/sim.js 6 && node tools/sim.js 12"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "compression": "^1.8.2",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1",
+    "web-push": "^3.6.7"
+  }
+}

@@ -1,0 +1,151 @@
+// Intelligenza artificiale dei bot: restituisce UNA azione alla volta per il giocatore i.
+'use strict';
+const { ADJ, CONT, MAP, trisValue } = require('./game');
+
+const enemyOf = (g, i, t) => !g.ally(g.owner[t], i);
+const mineT = (g, i) => g.owner.map((o, t) => (o === i ? t : -1)).filter(t => t >= 0);
+
+function desiredContinents(g, i) {
+  const o = g.players[i].objective;
+  const want = new Set();
+  if (o && o.type === 'continents') o.list.forEach(c => want.add(c));
+  // più il regno dove si possiede la quota maggiore (e non ancora completo)
+  let best = null, bestScore = -1;
+  for (const c of MAP.continents) {
+    const n = c.territories.length, have = c.territories.filter(t => g.owner[t] === i).length;
+    if (have === n) continue;
+    const score = have / n + c.bonus / 40 - (n - have) / 60;
+    if (score > bestScore) { bestScore = score; best = c.id; }
+  }
+  if (best) want.add(best);
+  return want;
+}
+
+function destroyTarget(g, i) {
+  const o = g.players[i].objective;
+  if (!o || o.type !== 'destroy' || o.converted) return -1;
+  return g.players.findIndex(p => p.color === o.color);
+}
+
+function placementTarget(g, i) {
+  const want = desiredContinents(g, i);
+  const front = g.frontier(i);
+  let best = front[0], bs = -1e9;
+  for (const t of front) {
+    const foes = [...ADJ[t]].filter(u => enemyOf(g, i, u));
+    const pressure = foes.reduce((s, u) => s + g.armies[u], 0);
+    const weakFoe = foes.length ? Math.min(...foes.map(u => g.armies[u])) : 99;
+    let s = (want.has(MAP.territories[t].continent) ? 6 : 0) + Math.min(pressure, 12) * 0.3 - weakFoe * 0.5 + g.armies[t] * 0.15;
+    if (s > bs) { bs = s; best = t; }
+  }
+  return best;
+}
+
+function bestTrade(cards, force) {
+  let best = null, bv = 0;
+  for (let a = 0; a < cards.length; a++) for (let b = a + 1; b < cards.length; b++) for (let c = b + 1; c < cards.length; c++) {
+    const v = trisValue([cards[a], cards[b], cards[c]]);
+    if (v > bv) { bv = v; best = [a, b, c]; }
+  }
+  if (!best) return null;
+  return (force || bv >= 8 || cards.length >= 5) ? best : null;
+}
+
+function attackChoice(g, i) {
+  const want = desiredContinents(g, i);
+  const dt = destroyTarget(g, i);
+  let best = null, bs = -1e9;
+  for (const f of mineT(g, i)) {
+    if (g.armies[f] < 2) continue;
+    for (const t of ADJ[f]) {
+      if (!enemyOf(g, i, t)) continue;
+      const a = g.armies[f] - 1, d = g.armies[t];
+      const ok = (a >= 3 && a >= d + 1) || (a >= 1 && d === 1 && a >= 2) || (a >= 2 * d + 1);
+      if (!ok) continue;
+      let s = a - d * 1.2;
+      const c = MAP.territories[t].continent;
+      if (want.has(c)) s += 3;
+      const left = CONT[c].territories.filter(u => g.owner[u] !== i).length;
+      if (left === 1) s += 4;
+      const owner = g.owner[t];
+      if (owner === dt) s += 4;
+      if (g.terrCount(owner) <= 2) s += 3;
+      if (s > bs) { bs = s; best = { from: f, to: t }; }
+    }
+  }
+  return best;
+}
+
+function dragonChoice(g, i) {
+  if (!g.players[i].dragons) return null;
+  let best = null, bs = 0;
+  for (const f of mineT(g, i)) for (const t of ADJ[f]) {
+    if (!enemyOf(g, i, t) || g.armies[t] < 6) continue;
+    const s = g.armies[t] - g.armies[f] * 0.3;
+    if (s > bs) { bs = s; best = t; }
+  }
+  // il drago si usa quando c'è un nemico grosso al confine, oppure a fine partita
+  return bs >= 6 || (best !== null && g.turnNo > 15) ? best : null;
+}
+
+function fortifyChoice(g, i) {
+  const long = g.canLongMove(i);
+  const isFront = t => [...ADJ[t]].some(u => enemyOf(g, i, u));
+  let best = null, bn = 1;
+  for (const f of mineT(g, i)) {
+    if (isFront(f) || g.armies[f] <= bn) continue;
+    // destinazione: territorio di frontiera raggiungibile
+    let dest = null;
+    if (long) dest = g.frontier(i).filter(t => t !== f && g.connected(i, f, t)).sort((a, b) => g.armies[a] - g.armies[b])[0];
+    else dest = [...ADJ[f]].filter(u => g.owner[u] === i).sort((a, b) => (isFront(b) - isFront(a)) || (g.armies[a] - g.armies[b]))[0];
+    if (dest !== undefined && dest !== null) { best = { from: f, to: dest, n: g.armies[f] - 1 }; bn = g.armies[f]; }
+  }
+  return best;
+}
+
+function botAction(g, i) {
+  const p = g.players[i];
+  if (!p || !p.alive) return null;
+  const ph = g.phase;
+  if (ph === 'setup') {
+    if (g.settings.placement === 'turni') {
+      if (g.current !== i) return null;
+      return { type: 'placeSetup', t: placementTarget(g, i), n: Math.max(1, g.view(p.id).setupCap || 1) };
+    }
+    if (g.setupReady[i]) return null;
+    if (g.pending[i] > 0) return { type: 'placeSetup', t: placementTarget(g, i), n: Math.min(g.pending[i], Math.max(2, Math.ceil(g.pending[i] / 3))) };
+    return { type: 'confirmSetup' };
+  }
+  if (ph === 'defend') {
+    if (g.pendingAttack && g.pendingAttack.defender === i) return { type: 'defend', n: 3 };
+    return null;
+  }
+  if (g.current !== i) return null;
+  if (ph === 'reinforce') {
+    const tr = bestTrade(p.cards, p.cards.length >= 5);
+    if (tr) return { type: 'trade', cards: tr };
+    return { type: 'reinforce', t: placementTarget(g, i), n: g.reinforce };
+  }
+  if (ph === 'attack') {
+    const dr = dragonChoice(g, i);
+    if (dr !== null) return { type: 'dragon', to: dr };
+    if (g.attacksThisTurn < 60) {
+      const a = attackChoice(g, i);
+      if (a) return { type: 'attack', from: a.from, to: a.to, dice: 3, blitz: g.armies[a.from] - 1 >= g.armies[a.to] + 3 };
+    }
+    return { type: 'endAttack' };
+  }
+  if (ph === 'conquer') {
+    const c = g.conquer;
+    const stillFront = [...ADJ[c.from]].some(u => enemyOf(g, i, u));
+    return { type: 'moveIn', n: stillFront ? Math.max(c.min, Math.ceil((c.max + c.min) / 2)) : c.max };
+  }
+  if (ph === 'fortify') {
+    const f = fortifyChoice(g, i);
+    if (f) return { type: 'fortify', ...f };
+    return { type: 'endTurn' };
+  }
+  return null;
+}
+
+module.exports = { botAction };

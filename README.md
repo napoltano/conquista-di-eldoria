@@ -1,0 +1,95 @@
+# ⚔️ Conquista di Eldoria
+
+Gioco di strategia e conquista in stile Risiko, online, da **2 a 12 giocatori**, ognuno dal proprio telefono o computer. Si gioca nel mondo fantasy di **Eldoria**: 8 regni e 72 territori.
+
+## Cosa c'è dentro
+
+- **Multigiocatore in tempo reale**: si entra con un codice di 4 lettere o con un link. Se cadi la connessione rientri al tuo posto.
+- **Bot**: l'host può riempire i posti vuoti con avversari controllati dal computer. Se un giocatore resta offline per 30 secondi durante il suo turno, un bot gioca al posto suo finché non torna. Chi abbandona viene sostituito da un bot.
+- **Notifiche "è il tuo turno"** anche a telefono bloccato (su iPhone dopo aver aggiunto il gioco alla schermata Home).
+- **Chat** con reazioni rapide, già nella sala d'attesa.
+- **Salvataggio** delle partite su database (Upstash Redis, gratuito), così sopravvivono ai riavvii del server.
+- **App installabile** (PWA) sulla schermata Home, senza store.
+- Dadi animati, esplosioni di conquista, armate che si spostano, **effetti sonori e musica** (generati dal browser, nessun file audio).
+- Mappa illustrata: confini morbidi, montagne, foreste, deserti, vulcani, navi e mostri marini.
+- **Tutorial** al primo avvio, pulsante 🎯 "il mio fronte", scheda dettagli tenendo premuto un territorio.
+
+## Regole (Risiko classico, adattato a 12 giocatori)
+
+| | Regola |
+|---|---|
+| **Preparazione** | I territori sono distribuiti a caso con 1 armata ciascuno; poi si schierano le altre armate a turno, 3 alla volta (o tutti insieme). |
+| **Armate iniziali** | Circa 2,7 armate per territorio in totale: 65 a testa in 3, 32 in 6, 16 in 12. |
+| **Rinforzi** | 1 armata ogni 3 territori + il bonus di ogni regno posseduto interamente. |
+| **Tris di carte** | 3 Draghi = 4 · 3 Fanti = 6 · 3 Cavalieri = 8 · uno per tipo = 10 · Jolly + 2 uguali = 12; +2 armate su ogni territorio delle carte che possiedi. |
+| **Attacco** | Chi attacca tira fino a 3 dadi (lasciando almeno 1 armata), chi difende fino a 3. Si confrontano dal più alto; **il pareggio vince il difensore**. |
+| **Conquista** | Nel territorio conquistato entrano almeno tante armate quanti i dadi dell'ultimo lancio; puoi portarne di più. |
+| **Spostamento** | Uno solo a fine turno, tra due tuoi territori confinanti. |
+| **Carte** | Una carta se nel turno hai conquistato almeno un territorio. Chi elimina un giocatore prende le sue carte. |
+| **Vittoria** | Completa il tuo **obiettivo segreto**, oppure, in "Conquista del mondo", prendi tutta la mappa. |
+
+Adattamenti per giocare in tanti: mappa da 72 territori; con più di 6 giocatori le soglie degli obiettivi "conquista N territori" si abbassano; con 2 giocatori si gioca a "Conquista del mondo".
+
+### Regole della casa (facoltative, le sceglie l'host)
+
+- **Il difensore sceglie i dadi**: 15 secondi per decidere, poi tira il massimo.
+- **Carte a valore crescente**: 4, 6, 8, 10, 12, 15, poi +5 a ogni tris.
+- **Spostamento lungo**: tra territori tuoi collegati, anche lontani.
+- **Squadre**: 2, 3, 4 o 6 squadre. Non si attaccano gli alleati; vince la squadra che conquista Eldoria.
+- **Fazioni e draghi** ✨ (modalità a parte, non è Risiko ufficiale): ogni giocatore sceglie una fazione con un potere e ha un drago da usare una volta (brucia metà delle armate di un territorio nemico confinante, massimo 5).
+
+| Fazione | Potere |
+|---|---|
+| 👑 Umani di Valdoria | +2 armate di rinforzo ogni turno |
+| ⚒️ Nani di Khazdur | In difesa il dado più alto vale +1 |
+| 🏹 Elfi di Sylvaren | Spostamento lungo |
+| 👹 Orchi di Morvath | Attaccando con 3 dadi il più alto vale +1 |
+| 🐪 Nomadi di Sharrak | Con 3+ conquiste in un turno peschi 2 carte |
+| 🏴‍☠️ Pirati di Smeraldo | Attaccando via mare il dado più alto vale +1 |
+| ❄️ Popolo di Gelidia | Sempre almeno 5 armate di rinforzo |
+| 🔥 Signori di Pyrrhos | 2 draghi invece di 1 |
+
+## Metterlo online gratis (Render)
+
+1. Vai su [render.com](https://render.com) e accedi con il tuo account GitHub.
+2. **New → Blueprint**, scegli il repository `conquista-di-eldoria`: Render legge `render.yaml` e configura tutto da solo.
+   (In alternativa: **New → Web Service**, build `npm install`, start `npm start`, piano Free.)
+3. Dopo un paio di minuti il gioco è online, a un indirizzo tipo `https://conquista-eldoria.onrender.com`.
+
+Ogni volta che il codice su GitHub cambia, Render aggiorna il gioco da solo.
+
+### Consigliato: non perdere le partite (Upstash, gratis)
+
+Il piano gratuito di Render spegne il server dopo 15 minuti senza nessuno collegato e cancella i file. Per salvare partite e notifiche:
+
+1. Crea un account su [upstash.com](https://upstash.com) → **Create Database** (Redis, regione Europa, piano Free).
+2. Nella pagina del database copia **UPSTASH_REDIS_REST_URL** e **UPSTASH_REDIS_REST_TOKEN**.
+3. Su Render → il tuo servizio → **Environment** → incolla le due variabili e salva.
+
+Il primo accesso dopo un periodo di inattività può richiedere circa 30 secondi, il tempo che Render riaccenda il server.
+
+### Variabili d'ambiente (tutte facoltative)
+
+| Variabile | A cosa serve |
+|---|---|
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Salvataggio delle partite su Upstash Redis |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Chiavi delle notifiche push (se mancano vengono generate e salvate da sole) |
+| `DATA_FILE` | Percorso del file di salvataggio se non usi Upstash |
+| `PORT` | Porta del server (Render la imposta da solo) |
+
+## Provarlo sul computer
+
+```bash
+npm install
+npm start          # http://localhost:3000
+npm test           # partite simulate tra bot con tutte le combinazioni di regole
+```
+
+## Struttura
+
+- `server.js`: server multigiocatore (Express + Socket.IO), stanze, riconnessione, bot, timer, chat, notifiche.
+- `src/game.js`: motore delle regole. Il server decide tutto, dadi compresi, quindi nessuno può barare.
+- `src/bot.js`: intelligenza artificiale dei bot.
+- `src/storage.js`: salvataggio su Upstash Redis o su file.
+- `src/map.json`: mappa di Eldoria, generata da `tools/gen_map.py`, dove si possono anche ritoccare i bonus dei regni.
+- `public/`: l'app di gioco (`index.html`, `app.js`, `style.css`), service worker e icone.

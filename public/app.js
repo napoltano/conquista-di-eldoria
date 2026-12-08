@@ -1,0 +1,826 @@
+'use strict';
+/* =========================================================================
+   Conquista di Eldoria — client
+   ========================================================================= */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const COLORS = { rosso: '#d7263d', blu: '#1b5fd1', verde: '#1f9e4a', giallo: '#f2c500', nero: '#2b2b2b', viola: '#8a3ffc', arancio: '#ff7a00', azzurro: '#18c3e0', rosa: '#ff5fb2', marrone: '#8b5a2b', bianco: '#f4f4f4', lime: '#9be22d' };
+const CNAMES = { rosso: 'Rosso', blu: 'Blu', verde: 'Verde', giallo: 'Giallo', nero: 'Nero', viola: 'Viola', arancio: 'Arancio', azzurro: 'Azzurro', rosa: 'Rosa', marrone: 'Marrone', bianco: 'Bianco', lime: 'Lime' };
+const SYM = { fante: '🛡️', cavaliere: '🐎', cannone: '🐉', jolly: '⭐' };
+const SYMN = { fante: 'Fante', cavaliere: 'Cavaliere', cannone: 'Drago', jolly: 'Jolly' };
+const PHASES = { setup: 'Schieramento iniziale', reinforce: 'Rinforzi', attack: 'Attacco', defend: 'Difesa!', conquer: 'Conquista', fortify: 'Spostamento', over: 'Partita finita' };
+const lum = h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
+const textOn = h => lum(h) > 0.6 ? '#111' : '#fff';
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+const vib = p => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
+
+const socket = io();
+let MAP = null, ADJ = null, FACTIONS = {};
+let S = null;
+let sel = { src: null, tgt: null }, qty = 1, diceSel = 3, selCards = [], tab = 'obj', dragonMode = false;
+let seen = { attack: 0, move: 0, dragon: 0, log: 0 };
+let chat = [], unread = 0;
+let lastPlaced = [];
+const prefs = Object.assign({ sfx: true, music: false }, store.get('eld_prefs') || {});
+
+function toast(m, ms = 2300) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms); }
+function show(id) { document.querySelectorAll('.screen').forEach(e => e.classList.toggle('on', e.id === id)); }
+function act(type, data = {}) {
+  return new Promise(res => socket.emit('action', { type, ...data }, r => {
+    if (r && !r.ok) { toast(r.error || 'Errore'); vib(60); }
+    res(r || { ok: false });
+  }));
+}
+const me = () => S && S.players[S.me];
+const isHost = () => S && me() && S.hostId === me().id;
+const myTurn = () => S && S.me !== undefined && S.current === S.me && !['over', 'lobby'].includes(S.phase) && !(S.phase === 'setup' && S.settings.placement === 'simultaneo');
+const mine = t => S.owner[t] === S.me;
+const allyOf = (a, b) => a === b || (!!S.settings.teams && S.players[a] && S.players[b] && S.players[a].team === S.players[b].team);
+const enemy = t => !allyOf(S.owner[t], S.me);
+const tname = t => MAP.territories[t].name;
+
+/* =========================================================================
+   AUDIO: effetti sintetizzati e musica generativa (nessun file esterno)
+   ========================================================================= */
+const Audio = (() => {
+  let ctx = null, master = null, musicGain = null, musicTimer = null, nextNote = 0, step = 0;
+  function init() {
+    if (ctx) return ctx;
+    try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; }
+    master = ctx.createGain(); master.gain.value = 0.7; master.connect(ctx.destination);
+    musicGain = ctx.createGain(); musicGain.gain.value = 0.0; musicGain.connect(master);
+    return ctx;
+  }
+  function env(node, t, a, d, peak) { node.gain.setValueAtTime(0.0001, t); node.gain.exponentialRampToValueAtTime(peak, t + a); node.gain.exponentialRampToValueAtTime(0.0001, t + a + d); }
+  function tone(freq, t, dur, type = 'sine', peak = 0.2, dest = master) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t); o.connect(g); g.connect(dest); env(g, t, 0.01, dur, peak); o.start(t); o.stop(t + dur + 0.05);
+    return o;
+  }
+  function noise(t, dur, freq = 1200, peak = 0.3, q = 1) {
+    const len = Math.floor(ctx.sampleRate * dur), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+    s.buffer = buf; s.connect(f); f.connect(g); g.connect(master); env(g, t, 0.005, dur, peak); s.start(t); s.stop(t + dur + 0.02);
+    return f;
+  }
+  const midi = m => 440 * Math.pow(2, (m - 69) / 12);
+  const sfx = {
+    dice() { for (let k = 0; k < 7; k++) noise(ctx.currentTime + k * 0.06 + Math.random() * 0.02, 0.05, 2500 + Math.random() * 1500, 0.25, 3); },
+    hit() { const t = ctx.currentTime; tone(90, t, 0.25, 'triangle', 0.35); noise(t, 0.15, 400, 0.2); },
+    win() { const t = ctx.currentTime; [60, 64, 67, 72].forEach((n, k) => tone(midi(n), t + k * 0.11, 0.35, 'sawtooth', 0.07)); [60, 64, 67, 72].forEach((n, k) => tone(midi(n + 12), t + k * 0.11, 0.3, 'triangle', 0.08)); },
+    turn() { const t = ctx.currentTime; tone(880, t, 0.9, 'sine', 0.16); tone(1320, t + 0.02, 0.7, 'sine', 0.08); tone(660, t + 0.18, 0.9, 'sine', 0.1); },
+    chat() { const t = ctx.currentTime; tone(1046, t, 0.12, 'sine', 0.08); tone(1568, t + 0.06, 0.12, 'sine', 0.06); },
+    place() { tone(520 + Math.random() * 60, ctx.currentTime, 0.08, 'triangle', 0.1); },
+    dragon() { const t = ctx.currentTime; const f = noise(t, 1.2, 300, 0.45, 0.7); f.frequency.exponentialRampToValueAtTime(2500, t + 0.9); tone(70, t, 1.0, 'sawtooth', 0.12); },
+    fanfare() { const t = ctx.currentTime; [[60, 0], [64, .15], [67, .3], [72, .45], [67, .7], [72, .85]].forEach(([n, d]) => { tone(midi(n), t + d, 0.4, 'sawtooth', 0.06); tone(midi(n - 12), t + d, 0.4, 'triangle', 0.1); }); },
+    lose() { const t = ctx.currentTime; [67, 63, 60].forEach((n, k) => tone(midi(n), t + k * 0.2, 0.5, 'triangle', 0.12)); },
+  };
+  // musica: modo dorico su re, liuto pizzicato + bordone
+  const SCALE = [62, 64, 65, 67, 69, 71, 72, 74, 76];
+  let deg = 2;
+  function pluck(freq, t, peak) {
+    const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+    o.type = 'triangle'; o2.type = 'sawtooth'; o.frequency.value = freq; o2.frequency.value = freq * 1.003;
+    f.type = 'lowpass'; f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.6);
+    const g2 = ctx.createGain(); g2.gain.value = 0.25;
+    o.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(musicGain);
+    env(g, t, 0.005, 1.1, peak); o.start(t); o2.start(t); o.stop(t + 1.2); o2.stop(t + 1.2);
+  }
+  function schedule() {
+    while (nextNote < ctx.currentTime + 0.4) {
+      const t = nextNote, beat = step % 16;
+      if (beat % 8 === 0) { tone(midi(38), t, 3.6, 'sine', 0.09, musicGain); tone(midi(45), t, 3.6, 'sine', 0.05, musicGain); }
+      if (Math.random() < (beat % 2 === 0 ? 0.85 : 0.35)) {
+        deg = Math.max(0, Math.min(SCALE.length - 1, deg + [-2, -1, -1, 0, 1, 1, 2][Math.floor(Math.random() * 7)]));
+        pluck(midi(SCALE[deg]), t, beat % 4 === 0 ? 0.12 : 0.07);
+        if (beat % 8 === 4 && Math.random() < 0.5) pluck(midi(SCALE[Math.max(0, deg - 2)]), t, 0.05);
+      }
+      nextNote += 0.32; step++;
+    }
+  }
+  return {
+    unlock() { if (init() && ctx.state === 'suspended') ctx.resume(); this.music(prefs.music); },
+    play(name) { if (!prefs.sfx || !init()) return; try { sfx[name] && sfx[name](); } catch {} },
+    music(on) {
+      if (!init()) return;
+      if (on && !musicTimer) { nextNote = ctx.currentTime + 0.1; musicGain.gain.setTargetAtTime(0.8, ctx.currentTime, 0.8); musicTimer = setInterval(schedule, 150); }
+      if (!on && musicTimer) { clearInterval(musicTimer); musicTimer = null; musicGain.gain.setTargetAtTime(0, ctx.currentTime, 0.3); }
+    },
+  };
+})();
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => Audio.unlock(), { once: true }));
+
+/* =========================================================================
+   SESSIONE, HOME, INSTALLAZIONE
+   ========================================================================= */
+$('#name').value = store.get('eld_name') || '';
+const urlCode = new URLSearchParams(location.search).get('r');
+if (urlCode) $('#joincode').value = urlCode.toUpperCase();
+function saveSession(r) { store.set('eld_sess', { code: r.code, playerId: r.playerId, token: r.token }); history.replaceState(null, '', '?r=' + r.code); }
+function getName() { const n = $('#name').value.trim(); if (!n) { $('#homeErr').textContent = 'Scrivi il tuo nome.'; return null; } store.set('eld_name', n); return n; }
+$('#btnCreate').onclick = () => { const name = getName(); if (!name) return; socket.emit('create', { name }, r => r.ok ? saveSession(r) : ($('#homeErr').textContent = r.error)); };
+$('#btnJoin').onclick = () => {
+  const name = getName(); if (!name) return;
+  const code = $('#joincode').value.trim().toUpperCase();
+  const sess = store.get('eld_sess');
+  const payload = { code, name };
+  if (sess && sess.code === code) Object.assign(payload, { playerId: sess.playerId, token: sess.token });
+  socket.emit('join', payload, r => r.ok ? saveSession(r) : ($('#homeErr').textContent = r.error));
+};
+socket.on('connect', () => {
+  const sess = store.get('eld_sess');
+  if (sess && (!urlCode || urlCode.toUpperCase() === sess.code)) socket.emit('join', sess, r => { if (!r.ok) store.set('eld_sess', null); });
+  socket.emit('visible', document.visibilityState === 'visible');
+});
+document.addEventListener('visibilitychange', () => socket.emit('visible', document.visibilityState === 'visible'));
+$('#btnTutHome').onclick = () => openTutorial();
+
+let installEvt = null;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#btnInstall').style.display = ''; });
+if (isIOS && !standalone) $('#btnInstall').style.display = '';
+async function install() {
+  if (installEvt) { installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#btnInstall').style.display = 'none'; }
+  else if (isIOS) toast('Su iPhone: tocca Condividi ⬆️ e poi "Aggiungi alla schermata Home".', 6000);
+  else toast('Apri il menu del browser e scegli "Installa app" o "Aggiungi a schermata Home".', 5000);
+}
+$('#btnInstall').onclick = install;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+/* =========================================================================
+   MAPPA
+   ========================================================================= */
+const DECO_SVG = {
+  mountain: '<path d="M-17 12L-5-11 1-1 7-8 18 12Z" fill="#5a4630" fill-opacity=".35" stroke="#2a1a0a" stroke-width="1.5" stroke-linejoin="round"/><path d="M-5-11-9-3-5-5-2-3Z M7-8 4-3 7-4 9-3Z" fill="#fff" fill-opacity=".85"/>',
+  peak: '<path d="M-13 12 0-13 13 12Z" fill="#dfe9f2" fill-opacity=".55" stroke="#2a3a4a" stroke-width="1.5" stroke-linejoin="round"/><path d="M0-13-5-3-1-5 2-3 5-4Z" fill="#fff"/>',
+  pine: '<path d="M0-14 8 0H4L10 9H-10L-4 0H-8Z" fill="#0b3d1f" fill-opacity=".55" stroke="#08240f" stroke-width="1.2" stroke-linejoin="round"/><path d="M0 9V14" stroke="#3b2410" stroke-width="2"/>',
+  tree: '<path d="M0 4V14" stroke="#3b2410" stroke-width="2.4"/><circle cy="-3" r="9" fill="#1d5a2a" fill-opacity=".5" stroke="#0b2a12" stroke-width="1.3"/><circle cx="-4" cy="-5" r="3" fill="#fff" fill-opacity=".15"/>',
+  castle: '<path d="M-12 12V-2H-8V-7H-5V-2H-2V-11H2V-2H5V-7H8V-2H12V12Z" fill="#e8dcc0" fill-opacity=".55" stroke="#2a1a0a" stroke-width="1.3" stroke-linejoin="round"/><path d="M-2 12V5Q0 2 2 5V12" fill="#2a1a0a" fill-opacity=".6"/><path d="M0-11V-17L6-15 0-13" fill="#b22" stroke="#2a1a0a" stroke-width=".8"/>',
+  wheat: '<g stroke="#6b4b10" stroke-width="1.4" fill="none" stroke-linecap="round"><path d="M-6 12Q-5 0-8-9M0 12V-11M6 12Q5 0 8-9"/><path d="M-8-9-10-6M-8-9-6-6M0-11-2-8M0-11 2-8M8-9 6-6M8-9 10-6"/></g>',
+  deadtree: '<g stroke="#1a1020" stroke-width="2" fill="none" stroke-linecap="round"><path d="M0 13V-2M0 2-7-6M0-2 6-10M-7-6-10-5M-7-6-6-11M6-10 10-9"/></g>',
+  spire: '<path d="M-4 13-2-12 0-17 2-12 4 13Z" fill="#20142c" fill-opacity=".7" stroke="#0b0610" stroke-width="1"/><circle cy="-6" r="1.4" fill="#ff5050"/>',
+  dune: '<g fill="none" stroke="#7a4a12" stroke-width="1.6" stroke-linecap="round" opacity=".8"><path d="M-16 6Q-6-4 4 6M-2 11Q8 2 17 11"/></g>',
+  palm: '<path d="M2 14Q-1 2 2-8" stroke="#5a3a14" stroke-width="2.4" fill="none"/><g fill="#1f6b35" fill-opacity=".7" stroke="#0b2a12" stroke-width=".8"><path d="M2-8Q-8-12-13-4Q-6-9 2-8Z"/><path d="M2-8Q12-13 15-4Q8-9 2-8Z"/><path d="M2-8Q0-17-6-16Q1-14 2-8Z"/><path d="M2-8Q8-17 12-14Q5-13 2-8Z"/></g>',
+  volcano: '<path d="M-17 12-5-6H5L17 12Z" fill="#3a2020" fill-opacity=".6" stroke="#1a0a0a" stroke-width="1.4" stroke-linejoin="round"/><path d="M-5-6Q0-2 5-6L3 2Q0-1-2 3Z" fill="#ff5a1f"/><circle cx="-2" cy="-12" r="3.5" fill="#555" fill-opacity=".45"/><circle cx="3" cy="-17" r="4.5" fill="#555" fill-opacity=".35"/>',
+  rock: '<path d="M-10 8-6-3 2-6 9-1 11 8Z" fill="#3a2a2a" fill-opacity=".45" stroke="#1a0a0a" stroke-width="1.2"/>',
+  ship: '<g stroke="#e6eef5" stroke-width="1.4" fill="none" opacity=".75"><path d="M-14 4H14L9 11H-9Z" fill="#e6eef5" fill-opacity=".25"/><path d="M0 4V-16M0-15Q10-8 0-2M0-15Q-9-8 0-3"/><path d="M-20 14Q-15 11-10 14T0 14T10 14T20 14"/></g>',
+  serpent: '<g stroke="#d7ebf5" stroke-width="2.2" fill="none" stroke-linecap="round" opacity=".7"><path d="M-22 6Q-17-8-12 6M-6 6Q-1-10 4 6M10 6Q14-4 18 2Q22 0 22-4"/><path d="M-26 9Q-18 6-10 9T6 9T22 9" stroke-width="1.2"/></g><circle cx="20" cy="-3" r="1" fill="#d7ebf5"/>',
+  whale: '<g stroke="#d7ebf5" stroke-width="1.6" fill="none" opacity=".7"><path d="M-16 4Q-14-8 4-6Q14-5 16 2Q14 8 0 8Q-10 8-16 4ZM-16 4-22-2M-16 4-22 8"/><path d="M6-7V-13M6-13Q3-17 0-15M6-13Q9-17 12-15"/></g>',
+  kraken: '<g stroke="#d7ebf5" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"><path d="M-14 10Q-18 0-12-4Q-8-7-10-12M-4 10Q-6-2 0-6Q4-10 0-16M6 10Q8 0 14-2Q18-4 16-10M14 10Q20 6 22 0"/></g>',
+};
+let VB = { x: 0, y: 0, w: 1600, h: 1000 };
+async function loadMap() {
+  [MAP, FACTIONS] = await Promise.all([fetch('/map.json').then(r => r.json()), fetch('/factions.json').then(r => r.json()).catch(() => ({}))]);
+  ADJ = MAP.territories.map(() => new Set());
+  for (const [a, b] of MAP.adjacency) { ADJ[a].add(b); ADJ[b].add(a); }
+  const cc = Object.fromEntries(MAP.continents.map(c => [c.id, c.color]));
+  let h = `<defs>
+    <pattern id="waves" width="46" height="22" patternUnits="userSpaceOnUse"><path d="M0 11 Q11.5 4 23 11 T46 11" fill="none" stroke="#ffffff12" stroke-width="1.4"/></pattern>
+    <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M0 0V7" stroke="#000" stroke-opacity=".06" stroke-width="2"/></pattern>
+    <radialGradient id="vign" cx="50%" cy="50%" r="70%"><stop offset="60%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity=".35"/></radialGradient>
+    <filter id="sh" x="-5%" y="-5%" width="110%" height="110%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#06121f" flood-opacity=".55"/></filter>
+    <clipPath id="land">${MAP.coast.map(c => `<path d="${c.d}"/>`).join('')}</clipPath>
+    ${Object.entries(DECO_SVG).map(([k, v]) => `<symbol id="d-${k}" viewBox="-24 -20 48 40" overflow="visible">${v}</symbol>`).join('')}
+  </defs>
+  <rect x="-3000" y="-3000" width="7600" height="7000" fill="url(#waves)"/>
+  <g opacity=".55" font-family="Cinzel,serif" fill="#e9dcb8" text-anchor="middle">
+    <text x="150" y="88" font-size="40" font-weight="800" letter-spacing="6">ELDORIA</text>
+    <text x="150" y="112" font-size="12" letter-spacing="4">MARE DELLE NEBBIE</text>
+    <g transform="translate(78,610)"><circle r="34" fill="none" stroke="#e9dcb8" stroke-width="1.4"/><circle r="26" fill="none" stroke="#e9dcb8" stroke-width=".8" stroke-dasharray="2 3"/>
+      <path d="M0-44 7-7 44 0 7 7 0 44-7 7-44 0-7-7Z" fill="#e9dcb8" fill-opacity=".35" stroke="#e9dcb8"/><path d="M0-44 7-7 0 0Z M44 0 7 7 0 0Z M0 44-7 7 0 0Z M-44 0-7-7 0 0Z" fill="#e9dcb8"/>
+      <text y="-50" font-size="13" font-weight="800">N</text></g>
+  </g>`;
+  h += MAP.decorations.filter(d => d.sea).map(d => `<use href="#d-${d.k}" class="deco" x="${d.x - 24 * d.s}" y="${d.y - 20 * d.s}" width="${48 * d.s}" height="${40 * d.s}"/>`).join('');
+  h += `<g filter="url(#sh)">${MAP.coast.map(c => `<path d="${c.d}" fill="${cc[c.continent]}" stroke="${cc[c.continent]}" stroke-width="12" stroke-opacity=".6" stroke-linejoin="round"/>`).join('')}</g>`;
+  h += `<g id="sea">${MAP.seaLinks.map(l => `<line x1="${l.x1}" y1="${l.y1}" x2="${l.x2}" y2="${l.y2}" stroke="#f3ead7" stroke-width="2.6" stroke-dasharray="7 6" stroke-linecap="round" opacity=".8"/>`).join('')}</g>`;
+  h += `<g clip-path="url(#land)"><g id="terrs">${MAP.territories.map(t => `<path class="terr" id="t${t.id}" data-t="${t.id}" d="${t.d}" fill="${cc[t.continent]}"/>`).join('')}</g>
+    <rect x="0" y="0" width="1600" height="1000" fill="url(#hatch)" pointer-events="none"/></g>`;
+  h += `<g opacity=".8">${MAP.decorations.filter(d => !d.sea).map(d => `<use href="#d-${d.k}" class="deco" x="${d.x - 24 * d.s * .8}" y="${d.y - 20 * d.s * .8}" width="${48 * d.s * .8}" height="${40 * d.s * .8}"/>`).join('')}</g>`;
+  h += `<g id="names">${MAP.territories.map(t => `<text class="tname" x="${t.x}" y="${t.y + 25}">${esc(t.name)}</text>`).join('')}</g>`;
+  h += `<g id="badges">${MAP.territories.map(t => `<g class="badge" id="b${t.id}" data-t="${t.id}"><circle cx="${t.x}" cy="${t.y}" r="13" fill="#fff"/><text x="${t.x}" y="${t.y + 1}">0</text></g>`).join('')}</g>`;
+  h += `<g id="fx" pointer-events="none"></g>`;
+  $('#map').innerHTML = h;
+  if (S && S.owner) focusMap(); else fitMap();
+}
+function applyVB() { $('#map').setAttribute('viewBox', `${VB.x} ${VB.y} ${VB.w} ${VB.h}`); }
+function wrapRect() { const r = $('#mapwrap').getBoundingClientRect(); return r.width && r.height ? r : null; }
+function fitMap() {
+  const r = wrapRect(); if (!r) return;
+  const ar = r.width / r.height;
+  if (ar > 1.6) { VB.h = 1060; VB.w = VB.h * ar; } else { VB.w = 1640; VB.h = VB.w / ar; }
+  VB.x = 800 - VB.w / 2; VB.y = 490 - VB.h / 2; applyVB();
+}
+function zoomToBox(x0, y0, x1, y1) {
+  const r = wrapRect(); if (!r) return;
+  const ar = r.width / r.height, pad = 60;
+  let w = Math.max(420, x1 - x0 + pad * 2), h = Math.max(420 / ar, y1 - y0 + pad * 2);
+  if (w / h > ar) h = w / ar; else w = h * ar;
+  animateVB({ x: (x0 + x1) / 2 - w / 2, y: (y0 + y1) / 2 - h / 2 - h * 0.03, w, h });
+}
+function animateVB(to) {
+  const from = { ...VB }, t0 = performance.now();
+  const stepF = now => { const k = Math.min(1, (now - t0) / 380), e = 1 - Math.pow(1 - k, 3); for (const key of ['x', 'y', 'w', 'h']) VB[key] = from[key] + (to[key] - from[key]) * e; applyVB(); if (k < 1) requestAnimationFrame(stepF); };
+  requestAnimationFrame(stepF);
+}
+function focusMap() {
+  const r = wrapRect(); if (!r) return;
+  if (r.width / r.height >= 0.9 || !S || !S.owner) return fitMap();
+  const my = MAP.territories.filter(t => S.owner[t.id] === S.me);
+  if (!my.length) return fitMap();
+  const cx = my.reduce((a, t) => a + t.x, 0) / my.length, cy = my.reduce((a, t) => a + t.y, 0) / my.length;
+  VB.w = 820; VB.h = VB.w / (r.width / r.height); VB.x = Math.max(-40, Math.min(1640 - VB.w, cx - VB.w / 2)); VB.y = cy - VB.h / 2; applyVB();
+}
+function zoomFront() {
+  if (!S || !S.owner) return;
+  let ts = MAP.territories.filter(t => mine(t.id) && [...ADJ[t.id]].some(u => enemy(u)));
+  if (myTurn() && S.phase === 'attack') { const atk = ts.filter(t => S.armies[t.id] >= 2); if (atk.length) ts = atk; }
+  if (!ts.length) return fitMap();
+  const all = new Set(ts.map(t => t.id)); ts.forEach(t => ADJ[t.id].forEach(u => enemy(u) && all.add(u)));
+  const pts = [...all].map(i => MAP.territories[i]);
+  // prendi il gruppo più grande vicino al baricentro per non zoomare troppo largo
+  zoomToBox(Math.min(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.x)), Math.max(...pts.map(p => p.y)));
+}
+function zoomAt(f, cx, cy) {
+  const nw = Math.min(2800, Math.max(240, VB.w * f)); const k = nw / VB.w;
+  VB.x = cx - (cx - VB.x) * k; VB.y = cy - (cy - VB.y) * k; VB.w = nw; VB.h *= k; applyVB();
+}
+function toSvg(px, py) { const r = $('#map').getBoundingClientRect(); return { x: VB.x + (px - r.left) / r.width * VB.w, y: VB.y + (py - r.top) / r.height * VB.h }; }
+function terrAt(x, y) { const n = document.elementsFromPoint(x, y).find(e => e.dataset && e.dataset.t !== undefined) || document.elementFromPoint(x, y)?.closest('[data-t]'); return n ? +n.dataset.t : null; }
+(() => {
+  const el = $('#mapwrap'); const pts = new Map(); let moved = false, start = null, pinch = null, lp = null, longPressed = false;
+  el.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    el.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    moved = false; longPressed = false; start = { x: e.clientX, y: e.clientY, vb: { ...VB } };
+    clearTimeout(lp);
+    if (pts.size === 1) lp = setTimeout(() => { if (!moved && pts.size === 1) { const t = terrAt(start.x, start.y); if (t !== null) { longPressed = true; vib(25); showInfo(t); } } }, 480);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), w: VB.w }; moved = true; clearTimeout(lp); }
+  });
+  el.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const r = $('#map').getBoundingClientRect();
+    if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); const c = toSvg((a.x + b.x) / 2, (a.y + b.y) / 2); zoomAt((pinch.w * pinch.d / d) / VB.w, c.x, c.y); return; }
+    if (pts.size === 1 && start) {
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (Math.hypot(dx, dy) > 9) { moved = true; clearTimeout(lp); }
+      if (moved) { VB.x = start.vb.x - dx / r.width * VB.w; VB.y = start.vb.y - dy / r.height * VB.h; applyVB(); }
+    }
+  });
+  const up = e => {
+    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); clearTimeout(lp);
+    if (pts.size < 2) pinch = null;
+    if (pts.size === 1) { const p = [...pts.values()][0]; start = { x: p.x, y: p.y, vb: { ...VB } }; return; }
+    if (!moved && !longPressed && e.type === 'pointerup') {
+      const t = terrAt(e.clientX, e.clientY);
+      if (t !== null) onTerr(t); else hideInfo();
+    }
+  };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('wheel', e => { e.preventDefault(); const c = toSvg(e.clientX, e.clientY); zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, c.x, c.y); }, { passive: false });
+  $('#zin').onclick = () => zoomAt(1 / 1.35, VB.x + VB.w / 2, VB.y + VB.h / 2);
+  $('#zout').onclick = () => zoomAt(1.35, VB.x + VB.w / 2, VB.y + VB.h / 2);
+  $('#zfit').onclick = fitMap;
+  $('#zfront').onclick = zoomFront;
+  addEventListener('resize', () => S && S.phase !== 'lobby' && fitMap());
+})();
+
+/* ---------- scheda informazioni (tieni premuto) ---------- */
+function showInfo(t) {
+  if (!S || !S.owner) return;
+  const T = MAP.territories[t], o = S.owner[t], p = S.players[o];
+  const c = MAP.continents.find(c => c.id === T.continent);
+  const f = p && p.faction && FACTIONS[p.faction];
+  const contOwn = c.territories.filter(x => S.owner[x] === o).length;
+  const nb = [...ADJ[t]].map(u => {
+    const q = S.players[S.owner[u]]; const sea = MAP.seaLinks.some(l => (l.a === t && l.b === u) || (l.b === t && l.a === u));
+    return `<span class="chip" data-goto="${u}"><span class="dot" style="width:11px;height:11px;background:${COLORS[q.color]}"></span>${esc(tname(u))} · ${S.armies[u]}${sea ? ' ⚓' : ''}</span>`;
+  }).join('');
+  $('#info').innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h3 style="font-size:17px">${esc(T.name)}</h3><button class="ghost" style="padding:4px 10px" id="infoX">✕</button></div>
+    <div class="muted"><span class="dot" style="width:11px;height:11px;background:${c.color}"></span> ${esc(c.name)} · bonus +${c.bonus} · ${esc(p.name)} ne ha ${contOwn}/${c.territories.length}</div>
+    <div style="margin-top:6px"><span class="dot" style="background:${COLORS[p.color]}"></span> <b>${esc(p.name)}</b>${f ? ` <span class="tag">${f.icon} ${esc(f.name)}</span>` : ''}${S.settings.teams ? ` <span class="tag">Squadra ${p.team}</span>` : ''} — <b>${S.armies[t]}</b> armate</div>
+    <div class="muted" style="margin-top:8px">Confina con (⚓ = rotta marittima):</div><div class="chips">${nb}</div>`;
+  $('#info').classList.add('on');
+  $('#infoX').onclick = hideInfo;
+  $('#info').querySelectorAll('[data-goto]').forEach(ch => ch.onclick = () => { const u = MAP.territories[+ch.dataset.goto]; animateVB({ x: u.x - VB.w / 2, y: u.y - VB.h / 2, w: VB.w, h: VB.h }); flashTerr(+ch.dataset.goto); });
+}
+function hideInfo() { $('#info').classList.remove('on'); }
+function flashTerr(t) { const b = document.getElementById('b' + t); if (!b) return; b.classList.remove('flash'); void b.getBBox(); b.classList.add('flash'); }
+
+/* =========================================================================
+   INTERAZIONE CON I TERRITORI
+   ========================================================================= */
+function clearSel() { sel = { src: null, tgt: null }; dragonMode = false; }
+function reachable(from) {
+  const long = S.settings.longFortify || me().faction === 'elfi';
+  const out = new Set();
+  if (!long) { ADJ[from].forEach(u => mine(u) && out.add(u)); return out; }
+  const q = [from], seenB = new Set([from]);
+  while (q.length) { const u = q.shift(); for (const v of ADJ[u]) if (!seenB.has(v) && mine(v)) { seenB.add(v); out.add(v); q.push(v); } }
+  return out;
+}
+
+async function onTerr(t) {
+  if (!S || !S.owner) return;
+  hideInfo();
+  const ph = S.phase;
+  if (ph === 'setup') {
+    if (!mine(t)) return showInfo(t);
+    if (S.settings.placement === 'turni' && S.current !== S.me) return toast('Aspetta il tuo turno di schieramento.');
+    if (S.settings.placement === 'simultaneo' && me().ready) return;
+    const n = qty === 'all' ? 999 : qty;
+    const r = await act('placeSetup', { t, n: S.settings.placement === 'turni' ? Math.min(n, S.setupCap || 1) : Math.min(n, me().pending) });
+    if (r.ok) Audio.play('place');
+    return;
+  }
+  if (!myTurn()) return showInfo(t);
+  if (ph === 'reinforce') {
+    if (!mine(t)) return showInfo(t);
+    const r = await act('reinforce', { t, n: qty === 'all' ? S.reinforce : qty });
+    if (r.ok) Audio.play('place');
+    return;
+  }
+  if (ph === 'attack') {
+    if (dragonMode) {
+      if (!enemy(t)) return toast('Scegli un territorio nemico.');
+      if (![...ADJ[t]].some(mine)) return toast('Il drago colpisce solo territori confinanti con i tuoi.');
+      dragonMode = false; await act('dragon', { to: t }); return;
+    }
+    if (mine(t)) { if (S.armies[t] < 2) { toast('Servono almeno 2 armate per attaccare da qui.'); clearSel(); } else sel = { src: t, tgt: null }; }
+    else if (!enemy(t)) { toast('È un territorio alleato.'); }
+    else if (sel.src !== null && ADJ[sel.src].has(t)) sel.tgt = t;
+    else {
+      const from = [...ADJ[t]].filter(u => mine(u) && S.armies[u] >= 2).sort((a, b) => S.armies[b] - S.armies[a])[0];
+      if (from !== undefined) sel = { src: from, tgt: t }; else showInfo(t);
+    }
+    render(); return;
+  }
+  if (ph === 'fortify') {
+    if (!mine(t)) return showInfo(t);
+    if (sel.src !== null && sel.tgt === null && reachable(sel.src).has(t)) sel.tgt = t;
+    else if (S.armies[t] < 2) { toast('Qui c\'è solo 1 armata: scegli da dove partire.'); clearSel(); }
+    else sel = { src: t, tgt: null };
+    render(); return;
+  }
+}
+
+/* =========================================================================
+   RENDER
+   ========================================================================= */
+function render() {
+  if (!S) return;
+  if (S.phase === 'lobby') return renderLobby();
+  if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); if (MAP) { focusMap(); maybeFirstTutorial(); } }
+  if (!MAP) return;
+  renderMap(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx();
+}
+function hideOverlays() { $('#over').classList.remove('on'); $('#defend').classList.remove('on'); }
+
+function renderLobby() {
+  show('lobby');
+  $('#lcode').textContent = S.code;
+  $('#lcount').textContent = `(${S.players.length}/12)`;
+  const host = isHost(), st = S.settings;
+  $('#lplayers').innerHTML = S.players.map((p, i) => {
+    const f = st.factions && FACTIONS[p.faction];
+    const teamSel = st.teams ? (host || i === S.me
+      ? `<select data-team="${esc(p.id)}">${Array.from({ length: st.teams }, (_, k) => `<option value="${k + 1}" ${p.team === k + 1 ? 'selected' : ''}>Sq. ${k + 1}</option>`).join('')}</select>`
+      : `<span class="tag">Sq. ${p.team}</span>`) : '';
+    return `<div class="pitem"><span class="dot" style="background:${COLORS[p.color]}"></span><span class="nm">${esc(p.name)}${i === S.me ? ' <span class="muted">(tu)</span>' : ''}${p.id === S.hostId ? ' 👑' : ''}${f ? ` <span title="${esc(f.name)}">${f.icon}</span>` : ''}${p.connected || p.bot ? '' : ' <span class="muted">· offline</span>'}</span>${teamSel}${host && i !== S.me ? `<button class="ghost" style="padding:5px 9px" data-kick="${esc(p.id)}">✕</button>` : ''}</div>`;
+  }).join('');
+  document.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => act('kick', { playerId: b.dataset.kick }));
+  document.querySelectorAll('[data-team]').forEach(s => s.onchange = () => act('team', { playerId: s.dataset.team, team: +s.value }));
+  const taken = new Set(S.players.map(p => p.color)), myc = me()?.color;
+  $('#lcolors').innerHTML = Object.entries(COLORS).map(([id, hx]) => `<button data-c="${id}" class="${id === myc ? 'sel' : ''}" style="background:${hx}" ${taken.has(id) && id !== myc ? 'disabled' : ''} aria-label="${CNAMES[id]}"></button>`).join('');
+  document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => act('color', { color: b.dataset.c }));
+  $('#lfacbox').style.display = st.factions ? '' : 'none';
+  $('#lfacs').innerHTML = Object.entries(FACTIONS).map(([id, f]) => `<button class="fac ${me()?.faction === id ? 'sel' : ''}" data-f="${id}"><b>${f.icon} ${esc(f.name)}</b><span>${esc(f.desc)}</span></button>`).join('');
+  document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => act('faction', { faction: b.dataset.f }));
+  $('#sMode').value = st.mode; $('#sPlace').value = st.placement; $('#sTimer').value = String(st.turnSeconds); $('#sTeams').value = String(st.teams);
+  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions;
+  $('#sMode').disabled = !host || !!st.teams;
+  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac'].forEach(s => $(s).disabled = !host);
+  $('#btnStart').style.display = host ? '' : 'none'; $('#btnBot').style.display = host && S.players.length < 12 ? '' : 'none';
+  $('#btnStart').disabled = S.players.length < 2;
+  $('#lwait').textContent = host
+    ? (S.players.length < 2 ? 'Servono almeno 2 giocatori: invita gli amici o aggiungi dei bot.' : (S.players.length === 2 && !st.teams ? 'Con 2 giocatori si gioca a "Conquista del mondo".' : (st.teams ? 'In squadra si vince conquistando tutta Eldoria insieme.' : '')))
+    : 'In attesa che l\'host avvii la partita…';
+  renderChatInto($('#lchat'), 30);
+}
+$('#sMode').onchange = e => act('settings', { settings: { mode: e.target.value } });
+$('#sPlace').onchange = e => act('settings', { settings: { placement: e.target.value } });
+$('#sTimer').onchange = e => act('settings', { settings: { turnSeconds: +e.target.value } });
+$('#sTeams').onchange = e => act('settings', { settings: { teams: +e.target.value } });
+$('#sDef').onchange = e => act('settings', { settings: { defenderDice: e.target.checked } });
+$('#sEsc').onchange = e => act('settings', { settings: { escalating: e.target.checked } });
+$('#sLong').onchange = e => act('settings', { settings: { longFortify: e.target.checked } });
+$('#sFac').onchange = e => act('settings', { settings: { factions: e.target.checked } });
+$('#btnStart').onclick = () => act('start');
+$('#btnBot').onclick = () => act('addBot');
+$('#btnLeave').onclick = async () => { await act('leaveLobby'); store.set('eld_sess', null); location.href = location.pathname; };
+$('#btnShare').onclick = async () => {
+  const url = location.origin + location.pathname + '?r=' + S.code;
+  const text = `Unisciti alla mia partita di Conquista di Eldoria! Codice: ${S.code}`;
+  if (navigator.share) { try { await navigator.share({ title: 'Conquista di Eldoria', text, url }); } catch {} }
+  else { try { await navigator.clipboard.writeText(url); toast('Link copiato!'); } catch { toast(url, 6000); } }
+};
+$('#lchatsend').onclick = () => sendChat($('#lchatin'));
+$('#lchatin').onkeydown = e => { if (e.key === 'Enter') sendChat($('#lchatin')); };
+
+function renderMap() {
+  const highlight = new Set(), dim = (S.phase === 'attack' || S.phase === 'fortify') && myTurn() && sel.src !== null;
+  if (myTurn() && sel.src !== null) {
+    if (S.phase === 'attack') ADJ[sel.src].forEach(u => enemy(u) && highlight.add(u));
+    if (S.phase === 'fortify') reachable(sel.src).forEach(u => highlight.add(u));
+  }
+  if (myTurn() && dragonMode) S.owner.forEach((o, t) => { if (enemy(t) && [...ADJ[t]].some(mine)) highlight.add(t); });
+  MAP.territories.forEach(t => {
+    const o = S.owner[t.id], p = S.players[o], col = p ? COLORS[p.color] : '#888';
+    const el = document.getElementById('t' + t.id);
+    if (el.getAttribute('fill') !== col) el.setAttribute('fill', col);
+    el.classList.toggle('src', sel.src === t.id && myTurn());
+    el.classList.toggle('tgt', sel.tgt === t.id && myTurn());
+    el.classList.toggle('hint', highlight.has(t.id) && sel.tgt === null);
+    el.classList.toggle('dim', (dim || dragonMode) && myTurn() && sel.src !== t.id && !highlight.has(t.id));
+    el.classList.toggle('ally', !!S.settings.teams && o !== S.me && allyOf(o, S.me));
+    const b = document.getElementById('b' + t.id);
+    const c = b.querySelector('circle'), tx = b.querySelector('text');
+    const n = S.armies[t.id];
+    c.setAttribute('fill', col); c.setAttribute('r', n >= 100 ? 17 : n >= 10 ? 15 : 13);
+    c.setAttribute('stroke', textOn(col) === '#111' ? '#000b' : '#fffd');
+    tx.setAttribute('fill', textOn(col));
+    if (tx.textContent !== String(n)) { tx.textContent = n; flashTerr(t.id); }
+  });
+}
+
+function renderTop() {
+  const cp = S.players[S.current];
+  $('#tdot').style.background = cp ? COLORS[cp.color] : '#888';
+  let who = '', ph = PHASES[S.phase] || '';
+  if (S.phase === 'setup' && S.settings.placement === 'simultaneo') { who = 'Tutti schierano'; ph = `Pronti: ${S.players.filter(p => p.ready).length}/${S.players.length}`; }
+  else if (S.phase === 'over') who = '🏆 ' + (S.winnerTeam ? `Squadra ${S.winnerTeam}` : (S.players[S.winner]?.name || ''));
+  else if (S.phase === 'defend' && S.pendingAttack) { who = S.pendingAttack.defender === S.me ? 'Difenditi!' : `${S.players[S.pendingAttack.defender].name} si difende…`; }
+  else { who = (S.current === S.me ? 'Tocca a te!' : `Turno di ${cp?.name}`) + (cp && (cp.bot || cp.autopilot) ? ' 🤖' : ''); ph += S.turnNo ? ` · giro ${S.turnNo}` : ''; }
+  $('#twho').textContent = who; $('#tph').textContent = ph;
+  const nc = (S.myCards || []).length; $('#ncards').style.display = nc ? '' : 'none'; $('#ncards').textContent = nc;
+}
+setInterval(() => {
+  if (!S || S.timeLeft === null || S.timeLeft === undefined) { $('#timer').textContent = ''; return; }
+  const left = Math.max(0, S.timeLeft - (Date.now() - S._recv)), s = Math.ceil(left / 1000);
+  $('#timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  $('#timer').style.color = s <= 15 ? '#ff6b6b' : '';
+  const db = $('#defbar'); if (db) db.style.width = Math.max(0, left / 150) + '%';
+}, 200);
+
+function qtySeg(opts) { return `<div class="seg">${opts.map(([v, l]) => `<button data-q="${v}" class="${String(qty) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`; }
+
+function renderPanel() {
+  const P = $('#panel'); let h = '';
+  const m = me();
+  if (S.phase === 'over') h = `<div class="msg">Partita terminata.</div><div class="btns"><button id="reopen">🏆 Risultati</button></div>`;
+  else if (S.phase === 'setup') {
+    if (S.settings.placement === 'simultaneo') {
+      h = m.ready ? `<div class="msg">✅ Pronto! In attesa degli altri giocatori…</div>` :
+        `<div class="msg">Tocca i tuoi territori per schierare. Ti restano <b>${m.pending}</b> armate.</div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}
+         <div class="btns"><button id="undo" class="ghost">↩ Annulla</button><button class="primary" id="confirm" ${m.pending ? 'disabled' : ''}>Conferma schieramento</button></div>`;
+    } else if (myTurn()) h = `<div class="msg">Schiera <b>${S.setupCap}</b> armat${S.setupCap === 1 ? 'a' : 'e'} sui tuoi territori (in totale te ne restano ${m.pending}).</div>${qtySeg([[1, '+1'], [3, '+3']])}`;
+    else h = `<div class="msg">${esc(S.players[S.current].name)} sta schierando… Ti restano ${m.pending} armate.</div>`;
+  } else if (!m.alive) h = `<div class="msg">☠ Sei stato eliminato. Puoi continuare a guardare e chiacchierare.</div>`;
+  else if (S.phase === 'defend' && S.pendingAttack && S.pendingAttack.defender !== S.me) h = `<div class="msg">⚔️ ${esc(S.players[S.pendingAttack.defender].name)} sta scegliendo i dadi per difendersi…</div>`;
+  else if (!myTurn()) {
+    const cp = S.players[S.current];
+    h = `<div class="msg">Turno di <b>${esc(cp.name)}</b>${cp.bot || cp.autopilot ? ' 🤖' : ''} · ${PHASES[S.phase]}. Tieni premuto un territorio per i dettagli.</div>`;
+  } else if (S.phase === 'reinforce') {
+    const ri = S.reinforceInfo || {};
+    h = `<div class="msg">Hai <b>${S.reinforce}</b> armate da schierare. <span class="muted">(${ri.territories} territori${ri.continents?.length ? ' + bonus regni' : ''}${m.faction === 'umani' && S.settings.factions ? ' + 2 Umani' : ''})</span></div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}`;
+    if ((S.myCards || []).length >= 3) h += `<div class="btns"><button id="opencards">🃏 Gioca un tris di carte</button></div>`;
+  } else if (S.phase === 'attack') {
+    if (dragonMode) h = `<div class="msg">🐉 Tocca un territorio nemico confinante: il drago brucerà metà delle sue armate (max 5).</div><div class="btns"><button class="ghost" id="cancel">Annulla</button></div>`;
+    else if (sel.src !== null && sel.tgt !== null) {
+      const maxD = Math.min(3, S.armies[sel.src] - 1);
+      if (diceSel > maxD) diceSel = Math.max(1, maxD);
+      h = `<div class="msg"><b>${esc(tname(sel.src))}</b> (${S.armies[sel.src]}) ⚔️ <b>${esc(tname(sel.tgt))}</b> (${S.armies[sel.tgt]})</div>
+        <div class="seg">${[1, 2, 3].map(d => `<button data-d="${d}" class="${diceSel === d ? 'on' : ''}" ${d > maxD ? 'disabled' : ''}>${d} ${d === 1 ? 'dado' : 'dadi'}</button>`).join('')}</div>
+        <div class="btns"><button class="primary" id="atk" ${maxD < 1 ? 'disabled' : ''}>🎲 Attacca</button><button class="danger" id="blitz" ${maxD < 1 ? 'disabled' : ''}>⚡ Fino in fondo</button><button class="ghost" id="cancel" style="flex:0 0 52px;min-width:0">✕</button></div>`;
+    } else {
+      h = `<div class="msg">${sel.src !== null ? 'Ora tocca un nemico confinante.' : 'Tocca un tuo territorio (2+ armate) e poi un nemico confinante, oppure tocca direttamente il nemico.'}</div>
+        <div class="btns">${S.settings.factions && m.dragons ? `<button class="fire" id="dragon">🐉 Drago (${m.dragons})</button>` : ''}<button id="endatk">Fine attacchi →</button><button id="endturn" class="ghost">Termina turno</button></div>`;
+    }
+  } else if (S.phase === 'conquer') {
+    const c = S.conquer;
+    h = `<div class="msg">🏴 Hai conquistato <b>${esc(tname(c.to))}</b>! Quante armate ci porti?</div>
+      <div class="row" style="align-items:center"><input type="range" id="mv" min="${c.min}" max="${c.max}" value="${c.max}" style="flex:1"><b id="mvn" style="min-width:30px;text-align:center">${c.max}</b></div>
+      <div class="btns"><button id="mvmin" class="ghost">Minimo (${c.min})</button><button class="primary" id="mvok">Conferma</button></div>`;
+  } else if (S.phase === 'fortify') {
+    if (sel.src !== null && sel.tgt !== null) {
+      const mx = S.armies[sel.src] - 1;
+      h = `<div class="msg">Sposta da <b>${esc(tname(sel.src))}</b> a <b>${esc(tname(sel.tgt))}</b></div>
+        <div class="row" style="align-items:center"><input type="range" id="mv" min="1" max="${mx}" value="${mx}" style="flex:1"><b id="mvn" style="min-width:30px;text-align:center">${mx}</b></div>
+        <div class="btns"><button class="primary" id="fok">Sposta e termina il turno</button><button class="ghost" id="cancel" style="flex:0 0 52px;min-width:0">✕</button></div>`;
+    } else h = `<div class="msg">Spostamento (facoltativo, uno solo): tocca un tuo territorio e poi ${S.settings.longFortify || m.faction === 'elfi' ? 'uno tuo collegato' : 'uno tuo confinante'}.</div><div class="btns"><button class="primary" id="endturn">Termina il turno</button></div>`;
+  }
+  const cp = S.players[S.current];
+  if (isHost() && !myTurn() && cp && !cp.bot && !cp.autopilot && !cp.connected && !['over', 'setup'].includes(S.phase))
+    h += `<div class="btns"><button class="ghost" id="skip">🤖 Fai giocare il bot al posto di ${esc(cp.name)} (offline)</button></div>`;
+  P.innerHTML = h;
+  P.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { qty = b.dataset.q === 'all' ? 'all' : +b.dataset.q; renderPanel(); });
+  P.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { diceSel = +b.dataset.d; renderPanel(); });
+  const on = (id, f) => { const e = P.querySelector('#' + id); if (e) e.onclick = f; };
+  on('confirm', () => act('confirmSetup'));
+  on('undo', () => { const k = lastPlaced.pop(); if (k !== undefined) act('unplaceSetup', { t: k }); else toast('Niente da annullare.'); });
+  on('opencards', () => openDrawer('cards'));
+  on('atk', () => act('attack', { from: sel.src, to: sel.tgt, dice: diceSel }));
+  on('blitz', () => act('attack', { from: sel.src, to: sel.tgt, blitz: true }));
+  on('cancel', () => { clearSel(); render(); });
+  on('dragon', () => { dragonMode = true; sel = { src: null, tgt: null }; render(); toast('Scegli il bersaglio del drago'); });
+  on('endatk', () => { clearSel(); act('endAttack'); });
+  on('endturn', () => { clearSel(); act('endTurn'); });
+  on('skip', () => act('skip'));
+  on('reopen', () => { $('#over').dataset.shown = ''; renderOver(); });
+  const mv = P.querySelector('#mv'); if (mv) mv.oninput = () => P.querySelector('#mvn').textContent = mv.value;
+  on('mvok', () => act('moveIn', { n: +mv.value }));
+  on('mvmin', () => act('moveIn', { n: S.conquer.min }));
+  on('fok', () => { const a = sel.src, b = sel.tgt; clearSel(); act('fortify', { from: a, to: b, n: +mv.value }); });
+}
+
+/* ---------- difesa ---------- */
+function renderDefend() {
+  const pa = S.pendingAttack, M = $('#defend');
+  if (S.phase !== 'defend' || !pa || pa.defender !== S.me) { M.classList.remove('on'); M.dataset.at = ''; return; }
+  if (M.dataset.at === String(pa.at)) return;
+  M.dataset.at = pa.at;
+  const maxD = Math.min(3, S.armies[pa.to]);
+  $('#defbox').innerHTML = `<h2 style="text-align:center">⚔️ Sei attaccato!</h2>
+    <div style="text-align:center"><b style="color:${COLORS[S.players[pa.attacker].color]}">${esc(S.players[pa.attacker].name)}</b> attacca <b>${esc(tname(pa.to))}</b> (${S.armies[pa.to]} armate) da ${esc(tname(pa.from))} con <b>${pa.dice}</b> ${pa.dice === 1 ? 'dado' : 'dadi'}.</div>
+    <div class="muted" style="text-align:center">Con quanti dadi ti difendi? Più dadi = più possibilità, ma rischi più armate.</div>
+    <div class="btns">${[1, 2, 3].map(d => `<button class="${d === maxD ? 'primary' : ''}" data-def="${d}" ${d > maxD ? 'disabled' : ''}>🎲 ${d}</button>`).join('')}</div>
+    <div style="height:6px;background:#101722;border-radius:4px;overflow:hidden"><div id="defbar" style="height:100%;background:#d7263d;width:100%;transition:width .2s linear"></div></div>`;
+  M.classList.add('on'); vib([80, 50, 80]); Audio.play('hit');
+  M.querySelectorAll('[data-def]').forEach(b => b.onclick = () => { M.classList.remove('on'); act('defend', { n: +b.dataset.def }); });
+}
+
+/* ---------- fine partita ---------- */
+function renderOver() {
+  const o = $('#over');
+  if (S.phase !== 'over') { o.classList.remove('on'); return; }
+  if (o.dataset.shown === String(S.version)) return;
+  const w = S.players[S.winner], won = S.winnerTeam ? me().team === S.winnerTeam : S.winner === S.me;
+  $('#overbox').innerHTML = `<div class="trophy">${won ? '🏆' : '⚔️'}</div><h2 style="text-align:center">${S.winnerTeam ? `Vince la Squadra ${S.winnerTeam}!` : `${esc(w?.name)} conquista Eldoria!`}</h2>
+    <div class="muted" style="text-align:center">${won ? 'Gloria eterna a te!' : 'Sarà per la prossima battaglia.'} Obiettivi svelati:</div>
+    <table>${S.players.map((p, i) => `<tr><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td><b>${esc(p.name)}</b>${S.settings.teams ? ` <span class="tag">Sq. ${p.team}</span>` : ''}<br><span class="muted">${esc(S.objectives?.[i] || '')}</span></td><td>${p.territories}</td></tr>`).join('')}</table>
+    <div class="btns">${isHost() ? '<button class="primary" id="rematch">⚔️ Rivincita</button>' : ''}<button id="seeMap">Guarda la mappa</button></div>`;
+  o.classList.add('on'); o.dataset.shown = S.version;
+  Audio.play(won ? 'fanfare' : 'lose');
+  $('#seeMap').onclick = () => o.classList.remove('on');
+  const rm = $('#rematch'); if (rm) rm.onclick = () => act('rematch');
+}
+
+/* =========================================================================
+   EFFETTI: dadi, conquiste, spostamenti, draghi
+   ========================================================================= */
+function svgEl(tag, attrs, parent = $('#fx')) { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; }
+function burst(t, color, big = false) {
+  const T = MAP.territories[t];
+  for (let k = 0; k < (big ? 3 : 2); k++) {
+    const c = svgEl('circle', { cx: T.x, cy: T.y, r: 10, fill: 'none', stroke: color, 'stroke-width': 4 });
+    c.animate([{ r: 10, opacity: 1 }, { r: big ? 90 : 60, opacity: 0 }], { duration: 750, delay: k * 140, easing: 'ease-out', fill: 'forwards' }).onfinish = () => c.remove();
+  }
+}
+function floatText(t, text, color = '#fff', dy = -30) {
+  const T = MAP.territories[t];
+  const e = svgEl('text', { x: T.x, y: T.y - 16, 'text-anchor': 'middle', 'font-size': 22, 'font-weight': 800, fill: color, stroke: '#000', 'stroke-width': 3, 'paint-order': 'stroke' });
+  e.textContent = text;
+  e.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: `translateY(${dy}px)`, opacity: 0 }], { duration: 1300, easing: 'ease-out', fill: 'forwards' }).onfinish = () => e.remove();
+}
+function moveToken(from, to, n, color) {
+  const A = MAP.territories[from], B = MAP.territories[to];
+  const g = svgEl('g', {});
+  svgEl('line', { x1: A.x, y1: A.y, x2: B.x, y2: B.y, stroke: '#fff', 'stroke-width': 3, 'stroke-dasharray': '4 5', opacity: .8 }, g);
+  const c = svgEl('circle', { cx: A.x, cy: A.y, r: 11, fill: color, stroke: '#fff', 'stroke-width': 2 }, g);
+  const tx = svgEl('text', { x: A.x, y: A.y + 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 800, fill: textOn(color) }, g); tx.textContent = '+' + n;
+  const t0 = performance.now(), D = 700;
+  const stepF = now => {
+    const k = Math.min(1, (now - t0) / D), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    const x = A.x + (B.x - A.x) * e, y = A.y + (B.y - A.y) * e - Math.sin(k * Math.PI) * 30;
+    c.setAttribute('cx', x); c.setAttribute('cy', y); tx.setAttribute('x', x); tx.setAttribute('y', y + 4);
+    if (k < 1) requestAnimationFrame(stepF); else g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).onfinish = () => g.remove();
+  };
+  requestAnimationFrame(stepF);
+}
+function dragonFx(t, kill) {
+  const T = MAP.territories[t];
+  const e = svgEl('text', { x: T.x, y: T.y, 'text-anchor': 'middle', 'font-size': 60 }); e.textContent = '🐉';
+  e.animate([{ transform: 'translate(-220px,-160px) scale(.5)', opacity: 0 }, { transform: 'translate(0,-20px) scale(1.2)', opacity: 1, offset: .6 }, { transform: 'translate(220px,-160px) scale(.5)', opacity: 0 }], { duration: 1500, easing: 'ease-in-out', fill: 'forwards' }).onfinish = () => e.remove();
+  const f = svgEl('circle', { cx: T.x, cy: T.y, r: 10, fill: '#ff7a00', opacity: .8 });
+  f.animate([{ r: 10, opacity: .9 }, { r: 70, opacity: 0 }], { duration: 900, delay: 600, easing: 'ease-out', fill: 'forwards' }).onfinish = () => f.remove();
+  setTimeout(() => floatText(t, '🔥 −' + kill, '#ffb347'), 700);
+  $('#mapwrap').animate([{ transform: 'translate(0,0)' }, { transform: 'translate(-6px,3px)' }, { transform: 'translate(5px,-4px)' }, { transform: 'translate(0,0)' }], { duration: 400, delay: 600 });
+}
+function showDice(a) {
+  const P = S.players, last = a.rolls[a.rolls.length - 1];
+  const head = `<div><b style="color:${COLORS[P[a.attacker].color]}">${esc(P[a.attacker].name)}</b> → ${esc(tname(a.to))} <b style="color:${COLORS[P[a.defender].color]}">(${esc(P[a.defender].name)})</b></div>`;
+  const D = $('#dice');
+  const dieRow = (arr, cls, other, mod, final) => arr.map((v, k) => {
+    const win = final && k < other.length && (cls === 'a' ? v > other[k] : v >= other[k]);
+    return `<div class="die ${cls} ${k >= other.length ? 'x' : ''} ${final ? (win ? 'win' : '') : 'roll'}">${final ? v : 1 + Math.floor(Math.random() * 6)}${final && mod && k === 0 ? '<span class="plus">+1</span>' : ''}</div>`;
+  }).join('');
+  const draw = final => {
+    D.innerHTML = head + `<div class="drow">${dieRow(last.a, 'a', last.d, last.mods && last.mods.a, final)}<span style="margin:0 6px">vs</span>${dieRow(last.d, 'd', last.a, last.mods && last.mods.d, final)}</div>` +
+      (final ? `<div>${a.nRolls > 1 ? `${a.nRolls} lanci · ` : ''}Attaccante −${a.lostA} · Difensore −${a.lostD}${a.conquered ? ' · <b style="color:var(--gold)">CONQUISTATO!</b>' : ''}</div>` : '<div class="muted">…</div>');
+  };
+  D.classList.remove('on'); void D.offsetWidth; D.classList.add('on');
+  Audio.play('dice');
+  let k = 0; clearInterval(showDice.iv);
+  showDice.iv = setInterval(() => {
+    draw(false);
+    if (++k >= 7) {
+      clearInterval(showDice.iv); draw(true);
+      if (a.lostD) floatText(a.to, '−' + a.lostD, '#ff8a80');
+      if (a.lostA) floatText(a.from, '−' + a.lostA, '#ff8a80');
+      if (a.conquered) { burst(a.to, COLORS[P[a.attacker].color], true); Audio.play('win'); } else Audio.play('hit');
+      if (a.defender === S.me) vib(a.conquered ? [60, 40, 160] : [40]);
+    }
+  }, 75);
+  clearTimeout(showDice.h); showDice.h = setTimeout(() => D.classList.remove('on'), 3200);
+}
+function runFx() {
+  const fresh = at => at && Date.now() - (at - (S.serverNow - S._recv)) < 5000;
+  const a = S.lastAttack;
+  if (a && a.at !== seen.attack) { if (seen.attack && fresh(a.at)) showDice(a); seen.attack = a.at; }
+  const mv = S.lastMove;
+  if (mv && mv.at !== seen.move) { if (seen.move && fresh(mv.at)) setTimeout(() => moveToken(mv.from, mv.to, mv.n, COLORS[S.players[mv.owner].color]), a && a.at === mv.at ? 700 : 0); seen.move = mv.at; }
+  const d = S.lastDragon;
+  if (d && d.at !== seen.dragon) { if (seen.dragon !== 0 && fresh(d.at)) { dragonFx(d.to, d.kill); Audio.play('dragon'); } seen.dragon = d.at; }
+  if (!seen.init) { seen.init = true; seen.attack = seen.attack || 1; seen.move = seen.move || 1; seen.dragon = seen.dragon || 1; }
+}
+
+/* =========================================================================
+   DRAWER: obiettivo, carte, chat, giocatori, diario, opzioni
+   ========================================================================= */
+function openDrawer(t) { tab = t || tab; $('#drawer').classList.add('on'); renderDrawer(); }
+$('#btnMenu').onclick = () => openDrawer(['cards', 'chat'].includes(tab) ? 'obj' : tab);
+$('#btnCards').onclick = () => openDrawer('cards');
+$('#btnChat').onclick = () => openDrawer('chat');
+$('#closeDrawer').onclick = () => $('#drawer').classList.remove('on');
+$('#drawer').onclick = e => { if (e.target.id === 'drawer') $('#drawer').classList.remove('on'); };
+document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderDrawer(); });
+
+function renderDrawer() {
+  const open = $('#drawer').classList.contains('on');
+  if (open && tab === 'chat') unread = 0;
+  [$('#nchat'), $('#nchat2')].forEach(e => { e.style.display = unread ? '' : 'none'; e.textContent = unread; });
+  if (!open || !S) return;
+  document.querySelectorAll('.tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const B = $('#tabbody'); let h = '';
+  const m = me();
+  if (tab === 'obj') {
+    h = `<div class="muted">Il tuo obiettivo segreto</div><div class="obj">🎯 ${esc(S.myObjective || '')}</div>`;
+    if (S.settings.factions && m.faction && FACTIONS[m.faction]) { const f = FACTIONS[m.faction]; h += `<div class="box"><b>${f.icon} ${esc(f.name)}</b><span class="muted">${esc(f.desc)} Draghi rimasti: ${m.dragons} 🐉</span></div>`; }
+    if (S.settings.teams) h += `<div class="box"><b>La tua squadra (Sq. ${m.team})</b><span class="muted">${S.players.filter(p => p.team === m.team).map(p => esc(p.name)).join(', ')}</span></div>`;
+    h += `<h3 style="margin-top:6px">Regni e bonus</h3><table><tr><th>Regno</th><th>Terr.</th><th>Bonus</th><th>Tuoi</th></tr>${MAP.continents.map(c => {
+      const n = c.territories.filter(t => S.owner[t] === S.me).length;
+      return `<tr><td><span class="dot" style="width:12px;height:12px;background:${c.color}"></span> ${esc(c.name.split(',')[0])}</td><td>${c.territories.length}</td><td>+${c.bonus}</td><td>${n}${n === c.territories.length ? ' ✅' : ''}</td></tr>`;
+    }).join('')}</table>`;
+    h += `<div class="muted">Rinforzi: 1 armata ogni 3 territori + bonus dei regni posseduti interamente.</div>`;
+  } else if (tab === 'cards') {
+    const cards = S.myCards || [];
+    const canTrade = myTurn() && S.phase === 'reinforce';
+    h = S.settings.escalating ? `<div class="box"><span>Valore del prossimo tris: <b style="color:var(--gold)">${S.nextTrade}</b> armate (sale a ogni tris giocato).</span></div>`
+      : `<div class="muted">Tris: 3 Draghi 🐉 = 4 · 3 Fanti 🛡️ = 6 · 3 Cavalieri 🐎 = 8 · uno per tipo = 10 · Jolly ⭐ + 2 uguali = 12</div>`;
+    h += cards.length ? `<div class="cardgrid">${cards.map((c, i) => `<div class="gcard ${selCards.includes(i) ? 'sel' : ''} ${c.t >= 0 && S.owner[c.t] === S.me ? 'own' : ''}" data-ci="${i}"><div class="sym">${SYM[c.s]}</div><div class="tn">${c.t >= 0 ? esc(tname(c.t)) : 'JOLLY'}</div><div style="color:#6b5530;font-size:11px">${SYMN[c.s]}</div></div>`).join('')}</div>`
+      : `<div class="muted">Non hai carte. Ne peschi una alla fine di ogni turno in cui conquisti almeno un territorio.</div>`;
+    if (cards.length) h += `<button class="primary" id="trade" ${canTrade && selCards.length === 3 ? '' : 'disabled'}>Gioca il tris selezionato</button><div class="muted">${canTrade ? 'Seleziona 3 carte.' : 'Puoi giocare un tris solo nella fase Rinforzi del tuo turno.'} Bordo verde = territorio tuo (+2 armate lì).</div>`;
+  } else if (tab === 'chat') {
+    h = `<div class="chatlist" id="chatlist"></div>
+      <div class="reacts">${['👍', '😂', '😱', '😡', '🤝', '⚔️', '🐉', '👑', '🙏', '💀'].map(e => `<button data-re="${e}">${e}</button>`).join('')}</div>
+      <div class="chatin"><input id="chatin" maxlength="240" placeholder="Messaggio… (alleanze, minacce, scuse)"><button id="chatsend" class="primary">➤</button></div>`;
+  } else if (tab === 'players') {
+    h = `<table><tr><th></th><th>Giocatore</th><th>Terr.</th><th>Armate</th><th>🃏</th></tr>${S.players.map((p, i) => {
+      const f = S.settings.factions && FACTIONS[p.faction];
+      return `<tr style="${p.alive ? '' : 'opacity:.4'}"><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td>${i === S.current ? '▶ ' : ''}${esc(p.name)}${i === S.me ? ' (tu)' : ''}${f ? ' ' + f.icon : ''}${S.settings.teams ? ` <span class="tag">Sq.${p.team}</span>` : ''}${p.alive ? '' : ' ☠'}${p.left ? ' 🏳' : ''}${p.autopilot && !p.bot ? ' 🤖' : ''}${p.connected || p.bot ? '' : ' 📴'}</td><td>${p.territories}</td><td>${p.armies}</td><td>${p.cards}</td></tr>`;
+    }).join('')}</table>`;
+  } else if (tab === 'log') {
+    h = `<div class="log">${S.log.slice().reverse().map(l => `<div>${esc(l.msg)}</div>`).join('')}</div>`;
+  } else if (tab === 'opts') {
+    const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    h = `<label class="check"><input type="checkbox" id="oSfx" ${prefs.sfx ? 'checked' : ''}><span>🔊 Effetti sonori</span></label>
+      <label class="check"><input type="checkbox" id="oMusic" ${prefs.music ? 'checked' : ''}><span>🎵 Musica di sottofondo</span></label>
+      <div class="box"><b>🔔 Notifiche "è il tuo turno"</b>
+        <span class="muted">${pushOk ? (S.hasPush ? 'Attive su questo dispositivo: ti avvisiamo anche a schermo spento.' : 'Ricevi un avviso quando tocca a te, anche con il telefono bloccato.') : (isIOS ? 'Su iPhone funzionano solo dopo aver aggiunto il gioco alla schermata Home (Condividi ⬆️ → Aggiungi alla schermata Home).' : 'Questo browser non supporta le notifiche.')}</span>
+        ${pushOk ? `<button id="oPush" ${S.hasPush ? '' : 'class="primary"'}>${S.hasPush ? 'Invia di nuovo l\'iscrizione' : 'Attiva le notifiche'}</button>` : ''}</div>
+      <button id="oInstall">📲 Installa come app</button>
+      <button id="oTut">📖 Come si gioca</button>
+      <button id="oHome" class="ghost">🏠 Torna alla home (puoi rientrare)</button>
+      ${S.phase !== 'over' && m.alive && !m.left ? '<button class="danger" id="forfeit">🏳 Abbandona la partita</button>' : ''}`;
+  }
+  B.innerHTML = h;
+  if (tab === 'chat') { renderChatInto($('#chatlist')); const i = $('#chatin'); $('#chatsend').onclick = () => sendChat(i); i.onkeydown = e => { if (e.key === 'Enter') sendChat(i); }; B.querySelectorAll('[data-re]').forEach(b => b.onclick = () => sendChat(null, b.dataset.re)); B.scrollTop = B.scrollHeight; }
+  B.querySelectorAll('[data-ci]').forEach(e => e.onclick = () => { const i = +e.dataset.ci; selCards = selCards.includes(i) ? selCards.filter(x => x !== i) : [...selCards, i].slice(-3); renderDrawer(); });
+  const on = (id, f) => { const e = B.querySelector('#' + id); if (e) e.onclick = f; };
+  on('trade', async () => { const r = await act('trade', { cards: selCards }); if (r.ok) { selCards = []; $('#drawer').classList.remove('on'); Audio.play('win'); } });
+  on('forfeit', () => { if (confirm('Vuoi davvero abbandonare? Un bot prenderà il tuo posto.')) act('forfeit'); });
+  on('oPush', enablePush);
+  on('oInstall', install);
+  on('oTut', openTutorial);
+  on('oHome', () => { location.href = location.pathname; });
+  const sfx = B.querySelector('#oSfx'); if (sfx) sfx.onchange = () => { prefs.sfx = sfx.checked; store.set('eld_prefs', prefs); };
+  const mu = B.querySelector('#oMusic'); if (mu) mu.onchange = () => { prefs.music = mu.checked; store.set('eld_prefs', prefs); Audio.unlock(); Audio.music(prefs.music); };
+}
+
+/* ---------- chat ---------- */
+const onlyEmoji = s => /^(\p{Extended_Pictographic}|️|‍|\s){1,6}$/u.test(s);
+function renderChatInto(el, limit = 120) {
+  if (!el || !S) return;
+  el.innerHTML = chat.slice(-limit).map(m => {
+    const p = S.players.find(x => x.id === m.from); const mineM = p && S.players[S.me] && p.id === S.players[S.me].id;
+    return `<div class="cmsg ${mineM ? 'me' : ''} ${onlyEmoji(m.text) ? 'big' : ''}">${mineM ? '' : `<div class="who" style="color:${p ? COLORS[p.color] : '#aaa'}">${esc(p ? p.name : 'Ex giocatore')}</div>`}${esc(m.text)}</div>`;
+  }).join('') || '<div class="muted">Nessun messaggio. Rompi il ghiaccio!</div>';
+  el.scrollTop = el.scrollHeight;
+}
+function sendChat(input, text) {
+  const t = (text ?? input.value).trim(); if (!t) return;
+  socket.emit('chat', { text: t }, r => { if (r && !r.ok) toast(r.error); });
+  if (input) input.value = '';
+}
+socket.on('chatHistory', list => { chat = list; if (S) { renderDrawer(); if (S.phase === 'lobby') renderChatInto($('#lchat'), 30); } });
+socket.on('chat', m => {
+  chat.push(m); if (chat.length > 200) chat.shift();
+  const mineM = S && S.players[S.me] && m.from === S.players[S.me].id;
+  const viewing = S && (S.phase === 'lobby' || ($('#drawer').classList.contains('on') && tab === 'chat'));
+  if (!mineM && !viewing) { unread++; const p = S && S.players.find(x => x.id === m.from); toast(`💬 ${p ? p.name : ''}: ${m.text}`, 3000); }
+  if (!mineM) Audio.play('chat');
+  if (S && S.phase === 'lobby') renderChatInto($('#lchat'), 30); else renderDrawer();
+});
+
+/* ---------- notifiche push ---------- */
+function b64ToU8(s) { const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...b].map(c => c.charCodeAt(0))); }
+async function enablePush() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return toast('Permesso negato: puoi riattivarlo dalle impostazioni del browser.', 4000);
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await fetch('/vapid').then(r => r.json());
+    if (!key) return toast('Il server non ha le notifiche attive.');
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
+    const r = await act('pushSub', { sub: sub.toJSON() });
+    if (r.ok) toast('🔔 Notifiche attivate!');
+  } catch (e) { toast('Impossibile attivare le notifiche: ' + e.message, 4000); }
+}
+
+/* =========================================================================
+   TUTORIAL
+   ========================================================================= */
+const TUT = [
+  ['🏰', 'Benvenuto a Eldoria', 'Otto regni, 72 territori, fino a 12 condottieri. Ognuno gioca dal proprio telefono. Il tuo colore è il cerchio con il numero: indica quante armate hai in ogni territorio.'],
+  ['🎯', 'Il tuo obiettivo', 'All\'inizio ricevi un obiettivo segreto (conquistare territori o regni, oppure distruggere un avversario). Lo trovi nel menu ☰. Chi lo completa per primo vince.'],
+  ['🛡️', 'Rinforzi', 'A inizio turno ricevi 1 armata ogni 3 territori, più un bonus per ogni regno che possiedi tutto. Tocca i tuoi territori per schierarle. Con 3 carte giuste fai un tris e ottieni armate extra.'],
+  ['🎲', 'Attacco', 'Tocca un tuo territorio con almeno 2 armate e poi un nemico confinante (anche via mare, linee tratteggiate). Chi attacca tira fino a 3 dadi, chi difende fino a 3: si confrontano dal più alto, e il pareggio va al difensore. "Fino in fondo" attacca finché vinci o resti con 1 armata.'],
+  ['🏴', 'Conquista e carte', 'Se svuoti un territorio nemico è tuo: scegli quante armate portarci. Se conquisti almeno un territorio nel turno, peschi una carta.'],
+  ['🚶', 'Spostamento', 'Alla fine puoi fare un solo spostamento di armate tra due tuoi territori confinanti, poi il turno passa.'],
+  ['📱', 'Comandi', 'Pizzica per zoomare e trascina per muoverti. Tieni premuto un territorio per i dettagli. 🎯 ti porta al fronte, 💬 apre la chat. Attiva le notifiche dal menu ⚙️ per sapere quando tocca a te.'],
+];
+let tutI = 0;
+function openTutorial() { tutI = 0; drawTut(); $('#tutorial').classList.add('on'); }
+function drawTut() {
+  const [ic, ti, tx] = TUT[tutI];
+  $('#tutbox').innerHTML = `<div class="tut"><div class="big">${ic}</div><h2>${ti}</h2><p>${tx}</p><div class="dots">${TUT.map((_, k) => `<i class="${k === tutI ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="btns"><button class="ghost" id="tutSkip">${tutI === TUT.length - 1 ? 'Chiudi' : 'Salta'}</button>${tutI > 0 ? '<button id="tutPrev">←</button>' : ''}${tutI < TUT.length - 1 ? '<button class="primary" id="tutNext">Avanti →</button>' : '<button class="primary" id="tutEnd">Si combatte! ⚔️</button>'}</div></div>`;
+  const close = () => { $('#tutorial').classList.remove('on'); store.set('eld_tut', true); };
+  $('#tutSkip').onclick = close;
+  if ($('#tutEnd')) $('#tutEnd').onclick = close;
+  if ($('#tutNext')) $('#tutNext').onclick = () => { tutI++; drawTut(); };
+  if ($('#tutPrev')) $('#tutPrev').onclick = () => { tutI--; drawTut(); };
+}
+function maybeFirstTutorial() { if (!store.get('eld_tut')) openTutorial(); }
+
+/* =========================================================================
+   STATO DAL SERVER
+   ========================================================================= */
+socket.on('state', st => {
+  st._recv = Date.now();
+  if (st.me === undefined) { store.set('eld_sess', null); S = null; show('home'); $('#homeErr').textContent = 'Non fai più parte di questa stanza.'; return; }
+  const prev = S;
+  if (prev && st.phase === 'setup' && prev.armies) st.armies.forEach((n, t) => { if (st.owner[t] === st.me) for (let k = prev.armies[t]; k < n; k++) lastPlaced.push(t); });
+  if (prev && prev.phase !== 'lobby' && st.phase === 'lobby') { seen = { attack: 0, move: 0, dragon: 0 }; $('#over').dataset.shown = ''; }
+  S = st;
+  if (!prev || prev.current !== S.current || (prev.phase !== S.phase && !['attack', 'conquer', 'defend'].includes(prev.phase))) clearSel();
+  const myTurnNow = S.current === S.me && ['reinforce'].includes(S.phase);
+  if (prev && myTurnNow && (prev.current !== S.current || prev.phase !== 'reinforce')) { toast('⚔️ È il tuo turno!'); vib(200); Audio.play('turn'); }
+  if (prev && S.phase === 'setup' && S.settings.placement === 'turni' && S.current === S.me && prev.current !== S.me) { Audio.play('turn'); vib(120); }
+  if (prev && prev.phase === 'lobby' && S.phase === 'setup') Audio.play('fanfare');
+  if (sel.src !== null && S.owner && S.owner[sel.src] !== S.me) clearSel();
+  if (sel.tgt !== null && S.phase === 'attack' && S.owner[sel.tgt] === S.me) { sel = { src: sel.tgt, tgt: null }; if (S.armies[sel.src] < 2) clearSel(); }
+  if (sel.src !== null && S.phase === 'attack' && S.armies[sel.src] < 2) clearSel();
+  if (dragonMode && (S.phase !== 'attack' || !me().dragons)) dragonMode = false;
+  const elim = S.log.filter(l => l.msg.startsWith('☠')).length;
+  if (prev && elim > (seen.elim || 0)) Audio.play('lose');
+  seen.elim = elim;
+  render();
+});
+socket.on('disconnect', () => toast('Connessione persa, riconnessione…', 4000));
+
+loadMap().then(() => S && render());

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#141c28">
+<meta name="description" content="Conquista di Eldoria: gioco di strategia e conquista fantasy online da 2 a 12 giocatori.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Conquista di Eldoria</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- HOME -->
+<div id="home" class="screen on">
+  <div class="card">
+    <div class="logo"><small>LA GUERRA DEI REGNI</small>Conquista<br>di Eldoria</div>
+    <div class="muted" style="text-align:center">Strategia e conquista da 2 a 12 giocatori, ognuno dal proprio dispositivo.</div>
+    <label>Il tuo nome<input id="name" maxlength="18" placeholder="es. Aragorn" autocomplete="nickname"></label>
+    <button class="primary" id="btnCreate">⚔️ Crea una nuova partita</button>
+    <div class="muted" style="text-align:center">oppure entra con il codice</div>
+    <div class="row"><input id="joincode" maxlength="4" placeholder="CODICE" style="text-transform:uppercase;letter-spacing:4px;text-align:center"><button id="btnJoin">Entra</button></div>
+    <div class="err" id="homeErr"></div>
+    <div class="homelinks"><button class="ghost" id="btnTutHome">📖 Come si gioca</button><button class="ghost" id="btnInstall" style="display:none">📲 Installa l'app</button></div>
+  </div>
+</div>
+
+<!-- LOBBY -->
+<div id="lobby" class="screen">
+  <div style="text-align:center"><div class="muted">Codice stanza</div><div class="code" id="lcode">----</div>
+    <div class="row" style="justify-content:center"><button id="btnShare">🔗 Invita amici</button></div></div>
+  <div class="box"><div class="row" style="align-items:center;justify-content:space-between"><h3>Giocatori <span id="lcount" class="muted"></span></h3><button id="btnBot" style="padding:7px 10px;font-size:13px">🤖 + Bot</button></div><div class="plist" id="lplayers"></div></div>
+  <div class="box"><h3>Il tuo colore</h3><div class="colors" id="lcolors"></div></div>
+  <div class="box" id="lfacbox"><h3>La tua fazione</h3><div class="facs" id="lfacs"></div></div>
+  <div class="box" id="lsettings"><h3>Regole della partita</h3>
+    <label>Modalità<select id="sMode"><option value="obiettivi">Obiettivi segreti (Risiko classico)</option><option value="mondo">Conquista del mondo</option></select></label>
+    <label>Squadre<select id="sTeams"><option value="0">Tutti contro tutti</option><option value="2">2 squadre</option><option value="3">3 squadre</option><option value="4">4 squadre</option><option value="6">6 squadre (coppie)</option></select></label>
+    <label>Schieramento iniziale<select id="sPlace"><option value="turni">A turno, 3 armate alla volta (classico)</option><option value="simultaneo">Tutti insieme (più veloce)</option></select></label>
+    <label>Tempo per turno<select id="sTimer"><option value="0">Nessun limite</option><option value="60">1 minuto</option><option value="120">2 minuti</option><option value="180">3 minuti</option><option value="300">5 minuti</option></select></label>
+    <div class="muted" style="margin-top:4px">Regole della casa</div>
+    <label class="check"><input type="checkbox" id="sDef"><span>Il difensore sceglie i dadi<small>Come al tavolo: 15 secondi per scegliere, poi tira il massimo</small></span></label>
+    <label class="check"><input type="checkbox" id="sEsc"><span>Carte a valore crescente<small>4, 6, 8, 10, 12, 15, poi +5 a ogni tris giocato</small></span></label>
+    <label class="check"><input type="checkbox" id="sLong"><span>Spostamento lungo<small>Muovi tra territori tuoi collegati, anche lontani</small></span></label>
+    <label class="check"><input type="checkbox" id="sFac"><span>Fazioni e draghi ✨<small>Ogni giocatore ha un potere speciale e un drago da usare una volta</small></span></label>
+  </div>
+  <div class="box"><h3>Chat</h3><div class="minichat"><div class="msgs" id="lchat"></div><div class="row"><input id="lchatin" maxlength="240" placeholder="Scrivi agli altri…"><button id="lchatsend">➤</button></div></div></div>
+  <div style="display:flex;flex-direction:column;gap:8px;padding-bottom:24px">
+    <button class="primary" id="btnStart">Inizia la partita</button>
+    <div class="muted" id="lwait" style="text-align:center"></div>
+    <button class="ghost" id="btnLeave">Esci dalla stanza</button>
+  </div>
+</div>
+
+<!-- GAME -->
+<div id="game" class="screen">
+  <div id="mapwrap">
+    <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="topbar">
+      <div id="turninfo"><span class="dot" id="tdot"></span><div class="txt"><div class="who" id="twho"></div><div class="ph" id="tph"></div></div><span id="timer"></span></div>
+      <button class="iconbtn" id="btnChat">💬<span class="n" id="nchat" style="display:none"></span></button>
+      <button class="iconbtn" id="btnCards">🃏<span class="n" id="ncards" style="display:none"></span></button>
+      <button class="iconbtn" id="btnMenu">☰</button>
+    </div>
+    <div id="sidectl"><button id="zfront" title="Il mio fronte">🎯</button><button id="zin">＋</button><button id="zout">－</button><button id="zfit">🗺️</button></div>
+    <div id="dice"></div>
+  </div>
+  <div id="panel"></div>
+</div>
+
+<div id="drawer" class="overlay"><div class="sheet">
+  <div class="tabs"><button data-tab="obj" class="on">🎯 Obiettivo</button><button data-tab="cards">🃏 Carte</button><button data-tab="chat">💬 Chat<span class="n" id="nchat2" style="display:none"></span></button><button data-tab="players">👥</button><button data-tab="log">📜</button><button data-tab="opts">⚙️</button><button id="closeDrawer" style="flex:none;width:40px">✕</button></div>
+  <div class="tabbody" id="tabbody"></div>
+</div></div>
+
+<div id="info"></div>
+<div id="defend" class="modal"><div class="box" id="defbox"></div></div>
+<div id="over" class="modal"><div class="box" id="overbox"></div></div>
+<div id="tutorial" class="modal"><div class="box" id="tutbox"></div></div>
+<div id="toast"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
