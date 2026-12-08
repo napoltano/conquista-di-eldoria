@@ -21,7 +21,9 @@ Gioco di strategia e conquista in stile Risiko, online, da **2 a 12 giocatori**,
 - **Cronaca epica**: un narratore annuncia le imprese (regni conquistati, battaglie sanguinose, eliminazioni, rimonte).
 - **Diplomazia segreta**: messaggi privati tra due giocatori, con frasi rapide (tregua, alleanza, patto rotto).
 - **"Mentre eri via"**: al rientro, un riepilogo dei territori persi e conquistati e delle notizie principali.
-- **Scommesse sulle battaglie**: mentre aspetti punti oro finto (10, 25 o 50) sull'attacco che un altro sta preparando. Le quote dipendono dalle armate in campo; a fine partita c'è il "miglior oracolo".
+- **Battaglie con scommesse**: quando qualcuno attacca, la mappa di tutti si sposta sulla battaglia e si apre una finestra (30 secondi, regolabile) in cui gli altri puntano oro sul Sì o sul No; il difensore, se la regola è attiva, sceglie i dadi. Poi l'attaccante **tocca il pulsante (o scuote il telefono) per lanciare i dadi**. La finestra si chiude prima se tutti hanno puntato o passato.
+- **Bottega** 🏪: con l'oro (scommesse vinte, +5 a conquista, +50 per un'eliminazione) si comprano 🦅 Grifoni (attacchi aerei con gittata massima: bombardano ma non conquistano, e possono essere abbattuti), ⛵ Galeoni (sbarco su una costa nemica lontana con +1 al dado), 🐉 Draghi, 🗿 Golem (+1 in difesa a un territorio) e 🧙 Maghi (+4 armate).
+- **Schiera in automatico** 🤖: mette le armate sui confini più minacciati.
 - **Prepara i rinforzi**: mentre aspetti pianifichi dove mettere le armate; quando tocca a te vengono schierate in automatico.
 - **Notifiche** anche quando ti conquistano un territorio o ricevi un messaggio privato; timer di 90 secondi proposto in automatico con più di 6 giocatori.
 

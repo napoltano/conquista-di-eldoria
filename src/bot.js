@@ -116,8 +116,7 @@ function botAction(g, i) {
     if (g.pending[i] > 0) return { type: 'placeSetup', t: placementTarget(g, i), n: Math.min(g.pending[i], Math.max(2, Math.ceil(g.pending[i] / 3))) };
     return { type: 'confirmSetup' };
   }
-  const pa = (g.pendingAttacks || []).find(a => a.defender === i);
-  if (pa) return { type: 'defend', n: 3, pa: pa.id };
+  const myBattle = (g.battles || []).find(b => b.attacker === i);
   if (ph === 'muster') {
     const m = g.muster && g.muster[i];
     if (!m || m.ready) return null;
@@ -128,7 +127,10 @@ function botAction(g, i) {
   }
   if (ph !== 'turn') return null;
   const st = g.tp[i];
-  if (!st || st.phase === 'done' || st.phase === 'waiting') return null;
+  if (!st || st.phase === 'done') return null;
+  if (st.phase === 'battle') return myBattle && myBattle.stage === 'roll' ? { type: 'roll' } : null;
+  if (st.phase === 'reinforce' && g.settings.shop && (p.items || {}).mago) return { type: 'mago', t: placementTarget(g, i) };
+  if (st.phase === 'reinforce' && g.settings.shop && (p.gold || 0) >= 70) return { type: 'buy', item: 'mago' };
   if (st.phase === 'reinforce') {
     const tr = bestTrade(p.cards, p.cards.length >= 5);
     if (tr) return { type: 'trade', cards: tr };
@@ -139,7 +141,7 @@ function botAction(g, i) {
     if (dr !== null) return { type: 'dragon', to: dr };
     if (st.attacks < 60) {
       const a = attackChoice(g, i);
-      if (a && !(g.pendingAttacks || []).some(x => x.to === a.to)) return { type: 'attack', from: a.from, to: a.to, dice: 3, blitz: g.armies[a.from] - 1 >= g.armies[a.to] + 3 };
+      if (a && !(g.battles || []).some(x => x.to === a.to)) return { type: 'attack', from: a.from, to: a.to, dice: 3, blitz: g.armies[a.from] - 1 >= g.armies[a.to] + 3 };
     }
     return { type: 'endAttack' };
   }

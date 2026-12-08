@@ -50,6 +50,8 @@
     <label class="check"><input type="checkbox" id="sDef"><span>Il difensore sceglie i dadi<small>Come al tavolo: 15 secondi per scegliere, poi tira il massimo</small></span></label>
     <label class="check"><input type="checkbox" id="sEsc"><span>Carte a valore crescente<small>4, 6, 8, 10, 12, 15, poi +5 a ogni tris giocato</small></span></label>
     <label class="check"><input type="checkbox" id="sLong"><span>Spostamento lungo<small>Muovi tra territori tuoi collegati, anche lontani</small></span></label>
+    <label class="check"><input type="checkbox" id="sShop"><span>Bottega e truppe speciali 🏪<small>Con l'oro delle scommesse si comprano grifoni (attacchi aerei), galeoni, draghi, golem e maghi</small></span></label>
+    <label>Tempo per scommettere prima di ogni battaglia<select id="sBet"><option value="30">30 secondi</option><option value="20">20 secondi</option><option value="10">10 secondi</option><option value="0">Niente scommesse</option></select></label>
     <label class="check"><input type="checkbox" id="sFac"><span>Fazioni e draghi ✨<small>Ogni giocatore ha un potere speciale e un drago da usare una volta</small></span></label>
   </div>
   <div class="box"><h3>Chat</h3><div class="minichat"><div class="msgs" id="lchat"></div><div class="row"><input id="lchatin" maxlength="240" placeholder="Scrivi agli altri…"><button id="lchatsend">➤</button></div></div></div>
@@ -66,6 +68,7 @@
     <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="topbar">
       <div id="turninfo"><span class="dot" id="tdot"></span><div class="txt"><div class="who" id="twho"></div><div class="ph" id="tph"></div></div><span id="timer"></span></div>
+      <button class="iconbtn" id="btnShop">🏪<span class="n gold" id="ngold"></span></button>
       <button class="iconbtn" id="btnChat">💬<span class="n" id="nchat" style="display:none"></span></button>
       <button class="iconbtn" id="btnCards">🃏<span class="n" id="ncards" style="display:none"></span></button>
       <button class="iconbtn" id="btnMenu">☰</button>
@@ -85,6 +88,7 @@
 <div id="info"></div>
 <div id="defend" class="modal"><div class="box" id="defbox"></div></div>
 <div id="over" class="modal"><div class="box" id="overbox"></div></div>
+<div id="shop" class="modal"><div class="box" id="shopbox"></div></div>
 <div id="recap" class="modal"><div class="box" id="recapbox"></div></div>
 <div id="tutorial" class="modal"><div class="box" id="tutbox"></div></div>
 <div id="toast"></div>

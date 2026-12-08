@@ -5,7 +5,7 @@ const { applyAction } = require('../src/actions');
 let seed = Number(process.argv[3] || 1);
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
 function play(n, settings) {
-  const g = new Game({ rnd, settings });
+  const g = new Game({ rnd, settings: Object.assign({ betSeconds: 0 }, settings) });
   for (let k = 0; k < n; k++) g.addBot();
   g.players.forEach(p => { p.bot = false; }); // per testare anche la fase di difesa manuale
   const r0 = g.start(); if (!r0.ok) throw new Error(r0.error);
@@ -13,7 +13,9 @@ function play(n, settings) {
   while (g.phase !== 'over') {
     if (++guard > 400000) throw new Error('loop in fase ' + g.phase + ' giro ' + g.turnNo);
     let acted = false;
-    const order = g.players.map((_, i) => i).sort((a, b) => ((g.pendingAttacks || []).some(x => x.defender === b) ? 1 : 0) - ((g.pendingAttacks || []).some(x => x.defender === a) ? 1 : 0));
+    // la finestra della difesa: il difensore sceglie subito i dadi
+    for (const bt of g.battles || []) if (bt.stage === 'betting' && bt.needDef && bt.defDice === null) g.defend(g.players[bt.defender].id, 3);
+    const order = g.players.map((_, i) => i);
     for (const i of order) {
       const a = botAction(g, i);
       if (!a) continue;

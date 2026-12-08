@@ -7,7 +7,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const webpush = require('web-push');
 const compression = require('compression');
-const { Game, MAP, FACTIONS } = require('./src/game');
+const { Game, MAP, FACTIONS, SHOP, AIR_RANGE, NAVAL_RANGE } = require('./src/game');
 const { botAction } = require('./src/bot');
 const { applyAction } = require('./src/actions');
 const store = require('./src/storage');
@@ -20,6 +20,7 @@ app.use(compression());
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders: (res, p) => { if (p.endsWith('sw.js') || p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
 app.get('/map.json', (_req, res) => res.json(MAP));
 app.get('/factions.json', (_req, res) => res.json(FACTIONS));
+app.get('/shop.json', (_req, res) => res.json({ items: SHOP, air: AIR_RANGE, naval: NAVAL_RANGE }));
 app.get('/health', (_req, res) => res.send('ok'));
 let VAPID_PUBLIC = null;
 app.get('/vapid', (_req, res) => res.json({ key: VAPID_PUBLIC }));
@@ -77,7 +78,7 @@ function notify(room, playerId, body) {
 function mustAct(g) {
   if (['lobby', 'over'].includes(g.phase)) return [];
   const out = [];
-  for (const pa of g.pendingAttacks || []) out.push({ i: pa.defender, why: 'defend', key: 'd' + pa.id, pa });
+  for (const bt of g.battles || []) if (bt.stage === 'betting') out.push({ i: bt.defender, why: 'defend', key: 'b' + bt.id, bt });
   if (g.phase === 'setup') {
     if (g.settings.placement === 'simultaneo') g.players.forEach((p, i) => !g.setupReady[i] && out.push({ i, why: 'setupAll', key: 'setup' }));
     else out.push({ i: g.current, why: 'setup', key: 'setup:' + g.current + ':' + g.pending[g.current] });
@@ -102,7 +103,7 @@ function pushIfNeeded(room) {
     const k = p.id + ':' + w.key;
     if (room.notified[k]) continue;
     room.notified[k] = Date.now();
-    if (w.why === 'defend') notify(room, p.id, `⚔️ ${g.players[w.pa.attacker].name} attacca ${MAP.territories[w.pa.to].name}! Hai 15 secondi per scegliere i dadi.`);
+    if (w.why === 'defend') notify(room, p.id, `⚔️ ${g.players[w.bt.attacker].name} sta attaccando ${MAP.territories[w.bt.to].name}!`);
     else if (w.why === 'setupAll') notify(room, p.id, 'La partita è iniziata: schiera le tue armate!');
     else if (w.why === 'setup') notify(room, p.id, 'Tocca a te schierare le armate.');
     else if (w.why === 'muster') notify(room, p.id, `Giro ${g.turnNo}: schiera i tuoi rinforzi!`);
@@ -293,7 +294,7 @@ io.on('connection', socket => {
 function botDelay(a, g) {
   if ((g.phase === 'setup' && g.settings.placement === 'simultaneo') || g.phase === 'muster') return 150;
   if (!a) return 400;
-  return { attack: 650, dragon: 1400, trade: 900, reinforce: 700, placeSetup: 450, moveIn: 500, fortify: 700, endTurn: 500, endAttack: 400, defend: 300 }[a.type] || 500;
+  return { roll: 900, air: 1500, mago: 900, buy: 600, attack: 650, dragon: 1400, trade: 900, reinforce: 700, placeSetup: 450, moveIn: 500, fortify: 700, endTurn: 500, endAttack: 400, defend: 300 }[a.type] || 500;
 }
 function botStep(room) {
   const g = room.game;
@@ -309,7 +310,7 @@ function botStep(room) {
     if (changed) { g.bump(); return true; }
   }
   if (now < room.nextBotAt) return false;
-  const actors = [...new Set(mustAct(g).map(w => w.i))].filter(i => g.isAuto(i));
+  const actors = [...new Set(mustAct(g).filter(w => w.why !== 'defend').map(w => w.i))].filter(i => g.isAuto(i));
   if (!actors.length) return false;
   room.botRR = ((room.botRR || 0) + 1) % actors.length;
   const order = actors.slice(room.botRR).concat(actors.slice(0, room.botRR));
@@ -347,10 +348,10 @@ setInterval(() => {
 
 (async () => {
   try {
-    const saved = await store.loadAll();
+    const saved = await Promise.race([store.loadAll(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout del database')), 8000))]);
     for (const [c, r] of Object.entries(saved)) rooms.set(c, restoreRoom(c, r));
     console.log(`Archivio: ${store.kind} — ripristinate ${rooms.size} stanze`);
   } catch (e) { console.error('Impossibile leggere l\'archivio:', e.message); }
-  await setupPush().catch(e => console.error('Push non disponibili:', e.message));
+  await Promise.race([setupPush(), new Promise(r => setTimeout(r, 6000))]).catch(e => console.error('Push non disponibili:', e.message));
   server.listen(PORT, () => console.log(`Conquista di Eldoria in ascolto su http://localhost:${PORT}`));
 })();

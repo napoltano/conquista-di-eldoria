@@ -9,8 +9,16 @@ function applyAction(g, me, a) {
     case 'confirmSetup': return g.confirmSetup(me);
     case 'trade': return g.tradeCards(me, a.cards);
     case 'reinforce': return g.placeReinforcement(me, a.t, a.n);
-    case 'attack': return g.attack(me, a.from, a.to, a.dice, !!a.blitz);
-    case 'defend': return g.defend(me, a.n, a.pa);
+    case 'attack': return g.attack(me, a.from, a.to, a.dice, !!a.blitz, !!a.naval);
+    case 'roll': return g.roll(me);
+    case 'cancelBattle': return g.cancelBattle(me);
+    case 'passBet': return g.passBet(me, a.battle);
+    case 'buy': return g.buy(me, a.item);
+    case 'mago': return g.useMago(me, a.t);
+    case 'golem': return g.useGolem(me, a.t);
+    case 'air': return g.airStrike(me, a.from, a.to);
+    case 'autoPlace': return g.autoPlace(me);
+    case 'defend': return g.defend(me, a.n);
     case 'confirmMuster': return g.confirmMuster(me);
     case 'dragon': return g.dragon(me, a.to);
     case 'moveIn': return g.moveIn(me, a.n);
@@ -18,8 +26,7 @@ function applyAction(g, me, a) {
     case 'fortify': return g.fortify(me, a.from, a.to, a.n);
     case 'endTurn': return g.endTurn(me);
     case 'forfeit': return g.forfeit(me);
-    case 'bet': return g.placeBet(me, a.attacker, a.from, a.to, a.yes, a.stake);
-    case 'odds': return (g.phase === 'turn' && g.isActive(a.attacker) && g.owner[a.from] === a.attacker && ADJ_OK(g, a)) ? { ok: true, ...g.odds(a.from, a.to) } : { ok: false, error: 'Attacco non valido.' };
+    case 'bet': return g.placeBet(me, a.battle, a.yes, a.stake);
     default: return null;
   }
 }

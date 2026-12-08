@@ -202,8 +202,9 @@ for t, tt in enumerate(territories):
     coords = smooth_rings[t]
     d = "M" + "L".join(f"{x:.0f},{y:.0f}" for x, y in coords) + "Z"
     lp = shapely.ops.polylabel(pts_of(polys[t]), tolerance=2)
+    coastal = bool(polys[t].distance(coast_line) < 2.0) if False else bool(polys[t].buffer(1.5).intersects(coast_line))
     out_t.append(dict(id=t, name=tt["name"], continent=tt["continent"], d=d,
-                      x=round(lp.x), y=round(lp.y), area=float(polys[t].area)))
+                      x=round(lp.x), y=round(lp.y), area=float(polys[t].area), coastal=coastal))
 
 # collegamenti marittimi: rendi connesso ogni continente, poi collega i continenti
 def closest(ta_list, tb_list):

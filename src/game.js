@@ -108,7 +108,18 @@ const DEFAULT_SETTINGS = {
   teams: 0, factions: false,
   simReinforce: false,   // rinforzi simultanei: a inizio giro tutti schierano insieme
   teamTurns: true,       // in squadra i compagni giocano il turno contemporaneamente
+  shop: true,            // bottega con truppe speciali comprate con l'oro
+  betSeconds: 30,        // finestra di scommesse prima di ogni nuova battaglia
 };
+const SHOP = {
+  grifoni: { name: 'Squadriglia di Grifoni', icon: '🦅', price: 60, desc: 'Attacco aereo fino a gittata 340: 3 dadi, ogni 4+ distrugge un\'armata. Un 1 abbatte la squadriglia. Non conquista.' },
+  galeone: { name: 'Galeone da sbarco', icon: '⛵', price: 50, desc: 'Sbarco da un tuo territorio costiero su una costa nemica fino a gittata 420, anche non confinante. +1 al dado più alto dell\'attacco.' },
+  drago:   { name: 'Drago', icon: '🐉', price: 90, desc: 'Brucia metà delle armate (max 5) di un territorio nemico confinante.' },
+  golem:   { name: 'Golem di pietra', icon: '🗿', price: 40, desc: 'Piazzalo su un tuo territorio: in difesa il dado più alto vale +1 finché non viene conquistato.' },
+  mago:    { name: 'Mago', icon: '🧙', price: 30, desc: '+4 armate subito su un tuo territorio.' },
+};
+const AIR_RANGE = 340, NAVAL_RANGE = 420;
+const tdist = (a, b) => Math.hypot(MAP.territories[a].x - MAP.territories[b].x, MAP.territories[a].y - MAP.territories[b].y);
 
 // ---------- cronaca epica ----------
 const pick = (arr, rnd) => arr[Math.floor(rnd() * arr.length)];
@@ -141,7 +152,7 @@ class Game {
     this.turnStartedAt = Date.now();
     this.active = [];
     this.tp = {};
-    this.pendingAttacks = [];
+    this.battles = [];
   }
 
   // ------------- lobby -------------
@@ -204,7 +215,8 @@ class Game {
     if (s.mode && ['obiettivi', 'mondo'].includes(s.mode)) this.settings.mode = s.mode;
     if (s.placement && ['turni', 'simultaneo'].includes(s.placement)) this.settings.placement = s.placement;
     if (s.turnSeconds !== undefined) { this.settings.turnSeconds = Math.max(0, Math.min(600, Number(s.turnSeconds) || 0)); this.settings.timerTouched = true; }
-    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns']) if (s[k] !== undefined) this.settings[k] = !!s[k];
+    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns', 'shop']) if (s[k] !== undefined) this.settings[k] = !!s[k];
+    if (s.betSeconds !== undefined && [0, 10, 20, 30].includes(Number(s.betSeconds))) this.settings.betSeconds = Number(s.betSeconds);
     if (s.simReinforce !== undefined) { this.settings.simReinforce = !!s.simReinforce; this.settings.simTouched = true; }
     if (s.teams !== undefined) {
       const t = Number(s.teams) || 0;
@@ -251,7 +263,9 @@ class Game {
       if (!this.settings.factions) p.faction = null;
       p.dragons = this.settings.factions ? (p.faction === 'fuoco' ? 2 : 1) : 0;
       p.gold = 100;
+      p.items = { grifoni: 0, galeone: 0, golem: 0, mago: 0 };
     });
+    this.golems = {};
     this.bets = []; this.betResults = [];
     // ordine dei turni: per giocatore, oppure per squadra se i compagni giocano insieme
     this.teamSim = !!(T && this.settings.teamTurns);
@@ -377,13 +391,12 @@ class Game {
     this.bump(true);
   }
   autoSetup(i) {
-    const mine = this.frontier(i);
     if (this.settings.placement === 'turni') {
       const cap = Math.min(3, this.pendingAtRoundStart) - this.placedThisRound;
-      for (let k = 0; k < cap; k++) { const t = mine[Math.floor(this.rnd() * mine.length)]; this.armies[t]++; this.pending[i]--; }
+      for (const [t, k] of Object.entries(this.distribute(i, cap))) { this.armies[t] += k; this.pending[i] -= k; }
       this.nextSetupTurn();
     } else {
-      while (this.pending[i] > 0) { const t = mine[Math.floor(this.rnd() * mine.length)]; this.armies[t]++; this.pending[i]--; }
+      for (const [t, k] of Object.entries(this.distribute(i, this.pending[i]))) { this.armies[t] += k; this.pending[i] -= k; }
       this.setupReady[i] = true;
       if (this.setupReady.every(Boolean)) this.beginPlay();
     }
@@ -432,8 +445,7 @@ class Game {
   }
   autoMuster(i) {
     const m = this.muster[i]; if (!m) return;
-    const f = this.frontier(i);
-    while (m.pending > 0) { const t = f[Math.floor(this.rnd() * f.length)]; this.armies[t]++; m.pending--; }
+    for (const [t, k] of Object.entries(this.distribute(i, m.pending))) { this.armies[t] += k; m.pending -= k; }
     m.ready = true;
     this.bump();
     this.checkMusterDone();
@@ -460,13 +472,12 @@ class Game {
     this.active = members;
     this.current = members[0];
     this.tp = {};
-    this.pendingAttacks = [];
-    this.lastAttack = this.lastAttack || null;
+    this.battles = [];
     const parts = [];
     for (const i of members) {
       const sim = this.settings.simReinforce;
       const r = sim ? { total: 0, territories: this.terrCount(i), continents: [] } : this.reinforcementsFor(i);
-      this.tp[i] = { phase: r.total > 0 ? 'reinforce' : 'attack', reinforce: r.total, reinforceInfo: r, conquer: null, conquered: 0, attacks: 0 };
+      this.tp[i] = { phase: r.total > 0 ? 'reinforce' : 'attack', reinforce: r.total, reinforceInfo: r, conquer: null, conquered: 0, attacks: 0, battled: [], airUsed: 0 };
       parts.push(sim ? this.nameOf(i) : `${this.nameOf(i)} (+${r.total})`);
     }
     this.addLog(this.teamSim ? `Turno della Squadra ${this.players[members[0]].team}: ${parts.join(', ')}.` : `Turno di ${parts[0]}${this.tp[members[0]].reinforceInfo.continents.length ? ', bonus ' + this.tp[members[0]].reinforceInfo.continents.map(c => this.cn(c)).join(', ') : ''}.`);
@@ -538,50 +549,202 @@ class Game {
     return { ok: true };
   }
 
-  attack(id, from, to, dice, blitz = false) {
+  // Un attacco apre una "battaglia": finestra di scommesse (e scelta dei dadi del difensore),
+  // poi l'attaccante tocca per lanciare i dadi.
+  attack(id, from, to, dice, blitz = false, naval = false) {
     const [i, st] = this.myTp(id);
     if (!st || st.phase !== 'attack') return this.err('Non puoi attaccare ora.');
     if (this.owner[from] !== i) return this.err('Devi attaccare da un tuo territorio.');
     if (this.ally(this.owner[to], i)) return this.err(this.owner[to] === i ? 'Non puoi attaccare un tuo territorio.' : 'Non puoi attaccare un alleato.');
-    if (!ADJ[from].has(to)) return this.err('I territori non sono confinanti.');
     if (this.armies[from] < 2) return this.err('Servono almeno 2 armate per attaccare.');
-    if (this.pendingAttacks.some(a => a.to === to)) return this.err('Quel territorio sta già respingendo un attacco: aspetta un attimo.');
+    const pl = this.players[i];
+    if (naval) {
+      if (!pl.items || !pl.items.galeone) return this.err('Non hai galeoni: comprane uno in bottega.');
+      if (!MAP.territories[from].coastal || !MAP.territories[to].coastal) return this.err('Lo sbarco parte e arriva su territori costieri.');
+      if (tdist(from, to) > NAVAL_RANGE) return this.err('Troppo lontano per il galeone.');
+    } else if (!ADJ[from].has(to)) return this.err('I territori non sono confinanti.');
+    if (this.battles.some(bt => bt.to === to)) return this.err('Su quel territorio c\'è già una battaglia in corso.');
     const defender = this.owner[to];
     const ad = Math.max(1, Math.min(3, this.armies[from] - 1, blitz ? 3 : (dice || 3)));
+    if (naval) pl.items.galeone--;
     st.attacks++;
-    if (this.settings.defenderDice && !blitz && !this.isAuto(defender) && this.players[defender].connected !== false && this.armies[to] > 1) {
-      const pa = { id: (this.paSeq = (this.paSeq || 0) + 1), from, to, dice: ad, attacker: i, defender, at: Date.now() };
-      this.pendingAttacks.push(pa);
-      st.phase = 'waiting';
-      this.bump();
-      return { ok: true, waiting: true };
-    }
-    return this.resolveAttack(i, from, to, ad, blitz, null);
+    const now = Date.now();
+    const first = !st.battled.includes(to);
+    st.battled.push(to);
+    const watchers = this.players.map((p, k) => k).filter(k => k !== i && !this.players[k].bot && !this.players[k].left && this.players[k].connected !== false);
+    const needDef = this.settings.defenderDice && !this.isAuto(defender) && this.players[defender].connected !== false && this.armies[to] > 1;
+    const betMs = first && watchers.length ? (this.settings.betSeconds || 0) * 1000 : 0;
+    const winMs = Math.max(betMs, needDef ? 15000 : 0);
+    const o = winMs && betMs ? this.odds(from, to) : null;
+    const bt = { id: (this.btSeq = (this.btSeq || 0) + 1), attacker: i, defender, from, to, dice: ad, blitz: !!blitz, naval: !!naval,
+      stage: winMs ? 'betting' : 'roll', at: now, closesAt: now + winMs, rollSince: winMs ? null : now,
+      watchers: betMs ? watchers : [], ready: [], needDef, defDice: null, odds: o };
+    this.battles.push(bt);
+    st.phase = 'battle';
+    this.bump();
+    return { ok: true, battle: bt.id };
   }
 
-  defend(id, n, paId) {
+  battleOf(i) { return this.battles.find(b => b.attacker === i); }
+  // il difensore sceglie i dadi durante la finestra
+  defend(id, n) {
     const i = this.idx(id);
-    const pa = this.pendingAttacks.find(a => a.defender === i && (paId === undefined || a.id === paId));
-    if (!pa) return this.err('Nessun attacco da respingere.');
-    return this.resolvePending(pa, Math.max(1, Math.min(3, Math.floor(n) || 3)));
+    const bt = this.battles.find(b => b.defender === i && b.stage === 'betting' && b.needDef);
+    if (!bt) return this.err('Nessun attacco da respingere.');
+    bt.defDice = Math.max(1, Math.min(3, Math.floor(n) || 3));
+    if (!bt.ready.includes(i)) bt.ready.push(i);
+    this.maybeCloseWindow(bt);
+    this.bump();
+    return { ok: true };
   }
-  resolvePending(pa, dd) {
-    this.pendingAttacks = this.pendingAttacks.filter(a => a !== pa);
-    const st = this.tp[pa.attacker];
-    if (st && st.phase === 'waiting') st.phase = 'attack';
-    // nel frattempo la situazione può essere cambiata (es. un compagno ha già conquistato)
-    if (!st || this.owner[pa.from] !== pa.attacker || this.armies[pa.from] < 2 || this.ally(this.owner[pa.to], pa.attacker)) { this.bump(); return { ok: true }; }
-    return this.resolveAttack(pa.attacker, pa.from, pa.to, Math.min(pa.dice, this.armies[pa.from] - 1), false, dd);
+  passBet(id, btId) {
+    const i = this.idx(id);
+    const bt = this.battles.find(b => b.id === btId && b.stage === 'betting');
+    if (!bt) return this.err('Le scommesse sono chiuse.');
+    if (!bt.ready.includes(i)) bt.ready.push(i);
+    this.maybeCloseWindow(bt);
+    this.bump();
+    return { ok: true };
+  }
+  maybeCloseWindow(bt) {
+    if (bt.stage !== 'betting') return;
+    const allWatch = bt.watchers.every(k => bt.ready.includes(k) || !this.players[k].alive && false);
+    const defOk = !bt.needDef || bt.defDice !== null;
+    if ((allWatch && defOk) || Date.now() >= bt.closesAt) { bt.stage = 'roll'; bt.rollSince = Date.now(); }
+  }
+  cancelBattle(id) {
+    const i = this.idx(id);
+    const bt = this.battleOf(i);
+    if (!bt || bt.stage !== 'betting') return this.err('Non puoi più annullare: i dadi sono pronti.');
+    this.battles = this.battles.filter(b => b !== bt);
+    if (bt.naval) this.players[i].items.galeone++;
+    // rimborsa le scommesse di questa battaglia
+    this.bets = (this.bets || []).filter(x => { if (x.battle === bt.id) { this.players[x.bettor].gold += x.stake; return false; } return true; });
+    const st = this.tp[i]; if (st) { st.phase = 'attack'; st.battled = st.battled.filter(t => t !== bt.to); }
+    this.bump();
+    return { ok: true };
+  }
+  // l'attaccante lancia i dadi
+  roll(id) {
+    const i = this.idx(id);
+    const bt = this.battleOf(i);
+    if (!bt) return this.err('Nessuna battaglia da combattere.');
+    if (bt.stage !== 'roll') return this.err('Aspetta: le scommesse sono ancora aperte.');
+    return this.fight(bt);
+  }
+  fight(bt) {
+    this.battles = this.battles.filter(b => b !== bt);
+    const st = this.tp[bt.attacker];
+    if (st && st.phase === 'battle') st.phase = 'attack';
+    if (!st || this.owner[bt.from] !== bt.attacker || this.armies[bt.from] < 2 || this.ally(this.owner[bt.to], bt.attacker)) { this.bump(); return { ok: true }; }
+    return this.resolveAttack(bt.attacker, bt.from, bt.to, Math.min(bt.dice, this.armies[bt.from] - 1), bt.blitz, bt.defDice, bt.naval);
   }
 
-  rollOnce(from, to, ad, ddChoice) {
+  // ------------- truppe speciali -------------
+  buy(id, item) {
+    const i = this.idx(id);
+    if (!this.settings.shop) return this.err('La bottega non è attiva in questa partita.');
+    if (i < 0 || !['setup', 'muster', 'turn'].includes(this.phase)) return this.err('La bottega è chiusa.');
+    const it = SHOP[item]; if (!it) return this.err('Articolo sconosciuto.');
+    const p = this.players[i];
+    if (!p.alive) return this.err('Sei fuori dai giochi.');
+    if ((p.gold || 0) < it.price) return this.err(`Servono ${it.price} oro.`);
+    p.gold -= it.price;
+    if (item === 'drago') p.dragons = (p.dragons || 0) + 1; else p.items[item] = (p.items[item] || 0) + 1;
+    this.addLog(`🏪 ${p.name} compra: ${it.icon} ${it.name}.`);
+    this.bump();
+    return { ok: true };
+  }
+  canUseNow(i) { return (this.phase === 'turn' && this.isActive(i) && this.tp[i].phase !== 'battle') || (this.phase === 'muster' && this.muster && this.muster[i] && !this.muster[i].ready); }
+  useMago(id, t) {
+    const i = this.idx(id); const p = this.players[i];
+    if (!this.canUseNow(i)) return this.err('Il mago si usa durante il tuo turno.');
+    if (!p.items.mago) return this.err('Non hai maghi.');
+    if (this.owner[t] !== i) return this.err('Scegli un tuo territorio.');
+    p.items.mago--; this.armies[t] += 4;
+    this.lastSpecial = { kind: 'mago', to: t, by: i, at: Date.now() };
+    this.addLog(`🧙 Il mago di ${p.name} evoca 4 armate a ${this.tn(t)}.`);
+    this.bump(); return { ok: true };
+  }
+  useGolem(id, t) {
+    const i = this.idx(id); const p = this.players[i];
+    if (!this.canUseNow(i)) return this.err('Il golem si piazza durante il tuo turno.');
+    if (!p.items.golem) return this.err('Non hai golem.');
+    if (this.owner[t] !== i) return this.err('Scegli un tuo territorio.');
+    if (this.golems[t] !== undefined) return this.err('Lì c\'è già un golem.');
+    p.items.golem--; this.golems[t] = i;
+    this.lastSpecial = { kind: 'golem', to: t, by: i, at: Date.now() };
+    this.addLog(`🗿 ${p.name} piazza un golem di pietra a ${this.tn(t)}.`);
+    this.bump(); return { ok: true };
+  }
+  airStrike(id, from, to) {
+    const [i, st] = this.myTp(id);
+    if (!st || st.phase !== 'attack') return this.err('Gli attacchi aerei si fanno nella fase di attacco.');
+    const p = this.players[i];
+    if ((p.items.grifoni || 0) - st.airUsed <= 0) return this.err(p.items.grifoni ? 'Le tue squadriglie hanno già volato in questo turno.' : 'Non hai grifoni: comprali in bottega.');
+    if (this.owner[from] !== i) return this.err('Decolla da un tuo territorio.');
+    if (this.ally(this.owner[to], i)) return this.err('Scegli un bersaglio nemico.');
+    if (tdist(from, to) > AIR_RANGE) return this.err('Bersaglio fuori gittata.');
+    st.airUsed++;
+    const dice = rollN(3, this.rnd);
+    if (this.golems[to] !== undefined) { /* il golem non ferma gli aerei */ }
+    let kills = dice.filter(d => d >= 4).length;
+    kills = Math.min(kills, this.armies[to] - 1);
+    const shot = dice.includes(1);
+    this.armies[to] -= kills;
+    if (shot) p.items.grifoni--;
+    this.lastAir = { from, to, dice, kills, shot, by: i, defender: this.owner[to], at: Date.now() };
+    this.addLog(`🦅 Attacco aereo di ${p.name} su ${this.tn(to)}: ${kills} armate distrutte${shot ? ', ma una squadriglia viene abbattuta!' : '.'}`);
+    if (kills >= 3) this.addNews('bigBattle', { t: this.tn(to), n: kills });
+    this.bump(); return { ok: true };
+  }
+
+  // distribuzione "intelligente" delle armate sui confini più minacciati
+  distribute(i, n) {
+    const front = this.frontier(i);
+    const out = {};
+    const score = t => {
+      const foes = [...ADJ[t]].filter(u => !this.ally(this.owner[u], i));
+      const threat = foes.reduce((s, u) => s + this.armies[u], 0);
+      const weak = foes.length ? Math.min(...foes.map(u => this.armies[u])) : 99;
+      return threat * 0.6 + (weak <= 2 ? 3 : 0) - (this.armies[t] + (out[t] || 0)) * 0.9;
+    };
+    for (let k = 0; k < n; k++) {
+      let best = front[0], bs = -1e9;
+      for (const t of front) { const v = score(t); if (v > bs) { bs = v; best = t; } }
+      out[best] = (out[best] || 0) + 1;
+    }
+    return out;
+  }
+  autoPlace(id) {
+    const i = this.idx(id);
+    let n = 0, apply;
+    if (this.phase === 'setup' && this.settings.placement === 'simultaneo' && !this.setupReady[i]) { n = this.pending[i]; apply = (t, k) => { this.armies[t] += k; this.pending[i] -= k; }; }
+    else if (this.phase === 'setup' && this.settings.placement === 'turni' && this.current === i) { n = Math.min(3, this.pendingAtRoundStart) - this.placedThisRound; apply = (t, k) => { this.armies[t] += k; this.pending[i] -= k; this.placedThisRound += k; }; }
+    else if (this.phase === 'muster' && this.muster[i] && !this.muster[i].ready) { n = this.muster[i].pending; apply = (t, k) => { this.armies[t] += k; this.muster[i].pending -= k; }; }
+    else if (this.phase === 'turn' && this.tp[i] && this.tp[i].phase === 'reinforce') { n = this.tp[i].reinforce; apply = (t, k) => { this.armies[t] += k; this.tp[i].reinforce -= k; }; }
+    else return this.err('Non hai armate da schierare ora.');
+    if (n <= 0) return this.err('Non hai armate da schierare.');
+    const d = this.distribute(i, n);
+    for (const [t, k] of Object.entries(d)) apply(+t, k);
+    this.lastAutoPlace = { by: i, at: Date.now(), map: d };
+    // avanza la fase
+    if (this.phase === 'setup' && this.settings.placement === 'turni') this.nextSetupTurn();
+    else if (this.phase === 'muster') { this.muster[i].ready = true; this.checkMusterDone(); }
+    else if (this.phase === 'turn') this.tp[i].phase = 'attack';
+    this.bump();
+    return { ok: true, placed: d };
+  }
+
+  rollOnce(from, to, ad, ddChoice, naval) {
     const i = this.owner[from], defender = this.owner[to];
     const dd = Math.min(3, this.armies[to], ddChoice || 3);
     const A = rollN(ad, this.rnd), D = rollN(dd, this.rnd);
     const mods = { a: false, d: false };
     const fa = this.fac(i), fd = this.fac(defender);
     if ((fa === 'orchi' && ad === 3) || (fa === 'pirati' && SEA.has(`${from}-${to}`))) { if (A[0] < 6) { A[0]++; mods.a = true; } }
-    if (fd === 'nani' && D[0] < 6) { D[0]++; mods.d = true; }
+    if (naval && !mods.a && A[0] < 6) { A[0]++; mods.a = true; }
+    if ((fd === 'nani' || (this.golems && this.golems[to] !== undefined)) && D[0] < 6) { D[0]++; mods.d = true; }
     A.sort((x, y) => y - x); D.sort((x, y) => y - x);
     let la = 0, ld = 0;
     for (let k = 0; k < Math.min(ad, dd); k++) { if (A[k] > D[k]) ld++; else la++; }
@@ -589,7 +752,7 @@ class Game {
     return { a: A, d: D, la, ld, mods };
   }
 
-  resolveAttack(i, from, to, ad, blitz, ddChoice) {
+  resolveAttack(i, from, to, ad, blitz, ddChoice, naval) {
     const defender = this.owner[to];
     const st = this.tp[i];
     const startA = this.armies[from], startD = this.armies[to];
@@ -597,12 +760,12 @@ class Game {
     let lostA = 0, lostD = 0, usedDice = ad;
     do {
       const a = Math.max(1, Math.min(3, this.armies[from] - 1, ad));
-      const r = this.rollOnce(from, to, a, ddChoice);
+      const r = this.rollOnce(from, to, a, ddChoice, naval);
       lostA += r.la; lostD += r.ld; usedDice = a;
       rolls.push(r);
     } while (blitz && this.armies[to] > 0 && this.armies[from] > 1);
     const conquered = this.armies[to] === 0;
-    this.lastAttack = { from, to, attacker: i, defender, rolls: rolls.slice(-6), nRolls: rolls.length, lostA, lostD, conquered, at: Date.now(), seq: (this.lastAttack ? this.lastAttack.seq || 0 : 0) + 1 };
+    this.lastAttack = { from, to, attacker: i, defender, rolls: rolls.slice(-6), nRolls: rolls.length, lostA, lostD, conquered, naval: !!naval, at: Date.now(), seq: (this.lastAttack ? this.lastAttack.seq || 0 : 0) + 1 };
     this.addLog(`${this.nameOf(i)} attacca ${this.tn(to)} (${this.nameOf(defender)}) da ${this.tn(from)}: perde ${lostA}, il difensore perde ${lostD}${conquered ? ' — CONQUISTATO!' : '.'}`);
     if (lostA + lostD >= 8) this.addNews('bigBattle', { t: this.tn(to), n: lostA + lostD });
     if (conquered && startA - 1 < startD) this.addNews('underdog', { p: this.nameOf(i), d: this.nameOf(defender), t: this.tn(to) });
@@ -616,6 +779,8 @@ class Game {
     const st = this.tp[i];
     this.owner[to] = i;
     st.conquered++;
+    if (this.golems && this.golems[to] !== undefined) { delete this.golems[to]; this.addLog(`🗿 Il golem di ${this.tn(to)} crolla.`); }
+    this.players[i].gold = (this.players[i].gold || 0) + 5;
     if (st.conquered === 4 || st.conquered === 7) this.addNews('streak', { p: this.nameOf(i), n: st.conquered });
     const minMove = Math.max(1, Math.min(usedDice, this.armies[from] - 1));
     this.armies[from] -= minMove; this.armies[to] += minMove;
@@ -686,7 +851,9 @@ class Game {
     const got = dp.cards.length;
     this.players[by].cards.push(...dp.cards);
     dp.cards = [];
-    this.pendingAttacks = this.pendingAttacks.filter(a => a.defender !== def && a.attacker !== def);
+    this.players[by].gold = (this.players[by].gold || 0) + 50;
+    for (const bt of this.battles.filter(b => b.defender === def || b.attacker === def)) { if (this.tp[bt.attacker] && this.tp[bt.attacker].phase === 'battle') this.tp[bt.attacker].phase = 'attack'; }
+    this.battles = this.battles.filter(b => b.defender !== def && b.attacker !== def);
     if (this.tp[def]) this.tp[def].phase = 'done';
     this.addLog(`☠ ${dp.name} è stato eliminato da ${this.nameOf(by)}${got ? ` (che riceve ${got} carte)` : ''}.`);
     this.addNews('eliminated', { d: dp.name, p: this.nameOf(by) });
@@ -737,8 +904,12 @@ class Game {
       if (!force) return this.err(`Devi ancora schierare ${st.reinforce} armate.`);
       this.autoReinforce(i);
     }
-    for (const pa of this.pendingAttacks.filter(a => a.attacker === i)) { this.resolvePending(pa, null); if (this.phase === 'over') return { ok: true }; }
-    if (st.phase === 'waiting') st.phase = 'attack';
+    for (const bt of this.battles.filter(b => b.attacker === i)) {
+      if (bt.stage === 'betting' && !force) return this.err('Prima finisci (o annulla) la battaglia in corso.');
+      if (bt.stage === 'betting') { this.cancelBattle(id); continue; }
+      this.fight(bt); if (this.phase === 'over') return { ok: true };
+    }
+    if (st.phase === 'battle') st.phase = 'attack';
     if (st.phase === 'conquer') this.moveIn(id, st.conquer.min);
     if (this.phase === 'over') return { ok: true };
     if (this.checkWin(i)) return { ok: true };
@@ -748,8 +919,7 @@ class Game {
 
   autoReinforce(i) {
     const st = this.tp[i];
-    const mine = this.frontier(i);
-    while (st.reinforce > 0) { const t = mine[Math.floor(this.rnd() * mine.length)]; this.armies[t]++; st.reinforce--; }
+    for (const [t, k] of Object.entries(this.distribute(i, st.reinforce))) { this.armies[t] += k; st.reinforce -= k; }
     st.phase = 'attack';
   }
 
@@ -781,7 +951,7 @@ class Game {
   win(i) {
     this.phase = 'over';
     this.winner = i;
-    this.pendingAttacks = [];
+    this.battles = [];
     const T = this.settings.teams;
     this.winnerTeam = T ? this.players[i].team : null;
     this.addLog(T
@@ -823,22 +993,22 @@ class Game {
     const r = v => Math.round(Math.min(8, Math.max(1.1, v)) * 10) / 10;
     return { p, yes: r(0.92 / p), no: r(0.92 / (1 - p)) };
   }
-  placeBet(id, attacker, from, to, yes, stake) {
+  placeBet(id, btId, yes, stake) {
     const b = this.idx(id);
-    if (this.phase !== 'turn') return this.err('Si scommette durante i turni di gioco.');
-    if (b < 0) return this.err('Giocatore sconosciuto.');
-    if (this.isActive(b)) return this.err('Mentre giochi il tuo turno non puoi scommettere.');
-    if (!this.isActive(attacker)) return this.err('Quel giocatore non sta attaccando.');
-    if (this.owner[from] !== attacker || !ADJ[from].has(to) || this.ally(this.owner[to], attacker)) return this.err('Attacco non valido.');
+    const bt = this.battles.find(x => x.id === btId);
+    if (!bt || bt.stage !== 'betting' || !bt.odds) return this.err('Le scommesse su questa battaglia sono chiuse.');
+    if (b < 0 || b === bt.attacker) return this.err('Non puoi scommettere sul tuo attacco.');
+    const attacker = bt.attacker, to = bt.to;
     stake = Math.floor(stake);
     const pl = this.players[b];
     if (![10, 25, 50].includes(stake)) return this.err('Puntata non valida.');
     if ((pl.gold || 0) < stake) return this.err('Non hai abbastanza oro.');
     if (this.bets.some(x => x.bettor === b && x.attacker === attacker && x.to === to)) return this.err('Hai già scommesso su questa battaglia.');
-    const o = this.odds(from, to);
-    const mult = yes ? o.yes : o.no;
+    const mult = yes ? bt.odds.yes : bt.odds.no;
     pl.gold -= stake;
-    this.bets.push({ id: (this.betSeq = (this.betSeq || 0) + 1), bettor: b, attacker, to, yes: !!yes, stake, mult, at: Date.now() });
+    this.bets.push({ id: (this.betSeq = (this.betSeq || 0) + 1), battle: bt.id, bettor: b, attacker, to, yes: !!yes, stake, mult, at: Date.now() });
+    if (!bt.ready.includes(b)) bt.ready.push(b);
+    this.maybeCloseWindow(bt);
     this.bump();
     return { ok: true, mult };
   }
@@ -864,8 +1034,15 @@ class Game {
   }
   tick() {
     let changed = false;
-    for (const pa of this.pendingAttacks.slice()) {
-      if (Date.now() - pa.at > DEFEND_MS || this.isAuto(pa.defender) || this.players[pa.defender].connected === false) { this.resolvePending(pa, null); changed = true; if (this.phase === 'over') return true; }
+    for (const bt of this.battles.slice()) {
+      if (bt.stage === 'betting') {
+        // chi si scollega non blocca la finestra
+        bt.watchers = bt.watchers.filter(k => this.players[k].connected !== false);
+        if (bt.needDef && this.players[bt.defender].connected === false) bt.needDef = false;
+        const before = bt.stage; this.maybeCloseWindow(bt); if (bt.stage !== before) changed = true;
+      } else if (bt.stage === 'roll' && (this.isAuto(bt.attacker) ? false : Date.now() - bt.rollSince > 25000)) {
+        this.fight(bt); changed = true; if (this.phase === 'over') return true;
+      }
     }
     const left = this.timeLeft();
     if (left !== null && left <= 0) {
@@ -884,7 +1061,7 @@ class Game {
   view(forId) {
     const me = this.idx(forId);
     const tpPub = {};
-    for (const [k, v] of Object.entries(this.tp || {})) tpPub[k] = { phase: v.phase, reinforce: v.reinforce, reinforceInfo: v.reinforceInfo, conquer: v.conquer, conquered: v.conquered };
+    for (const [k, v] of Object.entries(this.tp || {})) tpPub[k] = { phase: v.phase, reinforce: v.reinforce, reinforceInfo: v.reinforceInfo, conquer: v.conquer, conquered: v.conquered, airUsed: v.airUsed || 0 };
     const pub = {
       phase: this.phase, version: this.version, settings: this.settings,
       players: this.players.map((p, i) => ({
@@ -893,7 +1070,7 @@ class Game {
         cards: p.cards.length, territories: this.owner ? this.terrCount(i) : 0,
         armies: this.owner ? this.armies.reduce((s, a, t) => s + (this.owner[t] === i ? a : 0), 0) : 0,
         pending: this.pending ? this.pending[i] : 0, ready: this.setupReady ? this.setupReady[i] : false,
-        gold: p.gold ?? 100,
+        gold: p.gold ?? 100, items: p.items || {},
       })),
       bets: this.bets || [], betResults: (this.betResults || []).slice(-10),
       log: this.log.slice(-60), news: this.news.slice(-30),
@@ -901,7 +1078,8 @@ class Game {
       muster: this.muster ? Object.fromEntries(Object.entries(this.muster).map(([k, v]) => [k, { pending: v.pending, ready: v.ready, info: v.info }])) : null,
       owner: this.owner, armies: this.armies,
       lastAttack: this.lastAttack, lastMove: this.lastMove, lastDragon: this.lastDragon, conquests: this.conquests || [],
-      pendingAttacks: this.pendingAttacks, timeLeft: this.timeLeft(),
+      battles: this.battles || [], timeLeft: this.timeLeft(), golems: this.golems || {},
+      lastAir: this.lastAir, lastSpecial: this.lastSpecial, lastAutoPlace: this.lastAutoPlace,
       setupCap: this.phase === 'setup' && this.settings.placement === 'turni' ? Math.min(3, this.pendingAtRoundStart) - this.placedThisRound : null,
       winner: this.winner ?? null, winnerTeam: this.winnerTeam ?? null,
       targets: territoryTargets(Math.max(2, this.players.length)),
@@ -930,4 +1108,4 @@ function trisValue(cards) {
   return 0;
 }
 
-module.exports = { Game, COLORS, FACTIONS, MAP, ADJ, SEA, CONT, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };
+module.exports = { Game, SHOP, AIR_RANGE, NAVAL_RANGE, tdist, COLORS, FACTIONS, MAP, ADJ, SEA, CONT, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };
