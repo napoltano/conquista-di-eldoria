@@ -16,6 +16,10 @@ function applyAction(g, me, a) {
     case 'golem': return g.useGolem(me, a.t);
     case 'air': return g.airStrike(me, a.from, a.to);
     case 'autoPlace': return g.autoPlace(me);
+    case 'propose': return g.propose(me, a.to, a.pact);
+    case 'respond': return g.respond(me, a.proposal, !!a.accept);
+    case 'makePublic': return g.makePublic(me, a.with);
+    case 'dissolve': return g.dissolve(me, a.with);
     case 'defend': return g.defend(me, a.n);
     case 'confirmMuster': return g.confirmMuster(me);
     case 'dragon': return g.dragon(me, a.to);

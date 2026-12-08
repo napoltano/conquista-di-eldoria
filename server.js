@@ -7,7 +7,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const webpush = require('web-push');
 const compression = require('compression');
-const { Game, FACTIONS, SHOP, AIR_RANGE, NAVAL_RANGE, getMap, MAP_LIST } = require('./src/game');
+const { Game, PACTS, FACTIONS, SHOP, AIR_RANGE, NAVAL_RANGE, getMap, MAP_LIST } = require('./src/game');
 const { botAction } = require('./src/bot');
 const { applyAction } = require('./src/actions');
 const store = require('./src/storage');
@@ -20,6 +20,7 @@ const app = express();
 app.use(compression());
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders: (res, p) => { if (p.endsWith('sw.js') || p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
 app.get('/maps.json', (_req, res) => res.json(MAP_LIST));
+app.get('/pacts.json', (_req, res) => res.json(PACTS));
 app.get('/cosmetics.json', (_req, res) => res.json(profiles.COSMETICS));
 app.get('/maps/:id.json', (req, res) => res.json(getMap(req.params.id).MAP));
 app.get('/map.json', (_req, res) => res.json(getMap('eldoria').MAP));
@@ -98,7 +99,7 @@ function pushIfNeeded(room) {
   room.notified ||= {};
   if (g.phase === 'over' && !room.notified.over) {
     room.notified.over = true;
-    g.players.forEach(p => !p.bot && notify(room, p.id, `La partita ${room.code} è finita: ${g.winnerTeam ? 'vince la Squadra ' + g.winnerTeam : g.players[g.winner]?.name + ' ha vinto'}!`));
+    g.players.forEach(p => !p.bot && notify(room, p.id, `La partita ${room.code} è finita: ${g.peace ? 'pace in Eldoria!' : g.winnerTeam ? 'vince la Squadra ' + g.winnerTeam : g.players[g.winner]?.name + ' ha vinto'}!`));
     return;
   }
   for (const w of mustAct(g)) {
@@ -112,6 +113,13 @@ function pushIfNeeded(room) {
     else if (w.why === 'setup') notify(room, p.id, 'Tocca a te schierare le armate.');
     else if (w.why === 'muster') notify(room, p.id, `Giro ${g.turnNo}: schiera i tuoi rinforzi!`);
     else notify(room, p.id, g.teamSim ? `Tocca alla tua squadra! (giro ${g.turnNo})` : `È il tuo turno! (giro ${g.turnNo})`);
+  }
+  // proposte di alleanza
+  for (const pr of g.proposals || []) {
+    const p = g.players[pr.to]; if (!p || p.bot) continue;
+    const k = p.id + ':pr' + pr.id; if (room.notified[k]) continue;
+    room.notified[k] = Date.now();
+    notify(room, p.id, `🤝 ${g.players[pr.from].name} ti propone un ${pr.type === 'secret' ? 'patto segreto' : 'patto pubblico'}!`);
   }
   // territori persi mentre non guardi (al massimo un avviso al minuto)
   const since = room.lastConqCheck || 0;
@@ -151,7 +159,7 @@ async function giveRewards(room) {
   for (const [i, p] of g.players.entries()) {
     if (!p.profileId || p.bot) continue;
     const prof = await profiles.load(p.profileId); if (!prof) continue;
-    const won = g.winnerTeam ? p.team === g.winnerTeam : g.winner === i;
+    const won = g.peace ? g.peace.includes(i) : g.winnerTeam ? p.team === g.winnerTeam : g.winner === i;
     const crowns = await profiles.reward(prof, { won, gold: p.gold, eliminated: p.kills });
     for (const s of await io.in(room.code).fetchSockets()) if (s.data.playerId === p.id) s.emit('reward', { crowns, profile: profiles.pub(prof) });
   }
@@ -351,7 +359,7 @@ function botStep(room) {
     if (changed) { g.bump(); return true; }
   }
   if (now < room.nextBotAt) return false;
-  const actors = [...new Set(mustAct(g).filter(w => w.why !== 'defend').map(w => w.i))].filter(i => g.isAuto(i));
+  const actors = [...new Set(mustAct(g).filter(w => w.why !== 'defend').map(w => w.i).concat((g.proposals || []).map(p => p.to)))].filter(i => g.isAuto(i));
   if (!actors.length) return false;
   room.botRR = ((room.botRR || 0) + 1) % actors.length;
   const order = actors.slice(room.botRR).concat(actors.slice(0, room.botRR));

@@ -2,7 +2,7 @@
 'use strict';
 const { trisValue } = require('./game');
 
-const enemyOf = (g, i, t) => !g.ally(g.owner[t], i);
+const enemyOf = (g, i, t) => !g.ally(g.owner[t], i) && !(g.allied && g.allied(i, g.owner[t]));
 const mineT = (g, i) => g.owner.map((o, t) => (o === i ? t : -1)).filter(t => t >= 0);
 
 function desiredContinents(g, i) {
@@ -107,6 +107,18 @@ function botAction(g, i) {
   const p = g.players[i];
   if (!p || !p.alive) return null;
   const ph = g.phase;
+  // risponde alle proposte di alleanza (dopo qualche secondo)
+  const pr = (g.proposals || []).find(x => x.to === i && Date.now() - x.at > 2500);
+  if (pr) {
+    const terr = k => g.owner ? g.terrCount(k) : 0;
+    const alive = g.players.map((_, k) => k).filter(k => g.players[k].alive);
+    const avg = alive.reduce((s2, k) => s2 + terr(k), 0) / Math.max(1, alive.length);
+    const leader = terr(pr.from) > avg * 1.3 ? pr.from : -1;   // non si allea con chi sta dominando
+    const o = p.objective;
+    const target = o && o.type === 'destroy' && !o.converted ? g.players.findIndex(q => q.color === o.color) : -1;
+    const accept = pr.from !== leader && pr.from !== target && g.rnd() < 0.75;
+    return { type: 'respond', proposal: pr.id, accept };
+  }
   if (ph === 'setup') {
     if (g.settings.placement === 'turni') {
       if (g.current !== i) return null;
@@ -117,6 +129,7 @@ function botAction(g, i) {
     return { type: 'confirmSetup' };
   }
   const myBattle = (g.battles || []).find(b => b.attacker === i);
+
   if (ph === 'muster') {
     const m = g.muster && g.muster[i];
     if (!m || m.ready) return null;

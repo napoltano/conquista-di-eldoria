@@ -28,6 +28,20 @@ Le mappe si generano con `python3 tools/gen_map.py <id>` a partire da `tools/map
 ### Profilo, corone e Armeria 👑
 Ogni dispositivo ha un profilo (senza registrazione). A fine partita si guadagnano **corone**: 20 per aver giocato, +60 per la vittoria, +1 ogni 10 oro rimasto, +10 per ogni avversario eliminato. Nell'**Armeria** si sbloccano forme delle armate (scudo, rombo, esagono, stella, torre, corona), motivi degli stendardi che decorano i propri territori (righe, puntini, scacchi, onde, rune, stelle) ed emblemi che sventolano sulla propria roccaforte. Sono solo estetici: non cambiano l'equilibrio.
 
+### Diplomazia e alleanze 🤝
+Dal menu 🤝 si propone un patto a un altro giocatore (anche ai bot, che decidono da soli), che può accettare o rifiutare.
+
+| | 📜 Patto pubblico | 🕯️ Patto segreto |
+|---|---|---|
+| Bonus | +1 rinforzo per alleato (max +2); in difesa +1 al dado più alto se confini con l'alleato | +10 oro a giro; vedete l'obiettivo segreto l'uno dell'altro |
+| Penalità | −10 oro a giro; tutti lo sanno | Nessun aiuto militare; ogni giro le spie possono scoprirlo (12%) |
+| Se tradisci | Infamia: −3 rinforzi per 2 giri e −50 oro; la vittima riceve 3 armate | Il complotto è svelato a tutti e perdi 25 oro |
+
+- Attaccare un alleato (anche con grifoni, drago o galeone) **rompe il patto**: è un tradimento, annunciato a tutti.
+- Un patto segreto può essere **reso pubblico** in qualsiasi momento; un'alleanza si può anche **sciogliere** senza penalità.
+- Quando un patto pubblico viene stretto o reso pubblico suona la **tromba** e si srotola una **pergamena** per tutti; i firmatari vedono le loro condizioni (bonus e penalità). I patti segreti li vedono solo i due alleati.
+- **Pace di Eldoria** 🕊️: se tutti i giocatori rimasti sono alleati tra loro da almeno 2 giri, la partita finisce e vincono tutti insieme.
+
 ### Meno attese quando si è in tanti ⚡
 - **Rinforzi simultanei**: a inizio giro tutti schierano insieme, poi si attacca a turno (attivi in automatico da 7 giocatori in su).
 - **Turni di squadra simultanei**: i compagni giocano il turno contemporaneamente. Con 12 giocatori in 3 squadre un giro dura 3 turni invece di 12.

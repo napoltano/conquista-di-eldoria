@@ -105,6 +105,17 @@ const Audio = (() => {
     stone() { const t = ctx.currentTime; const o = tone(60, t, 0.5, 'triangle', 0.5); o.frequency.exponentialRampToValueAtTime(30, t + 0.4); noise(t, 0.3, 250, 0.4, 0.8); noise(t + 0.08, 0.25, 1200, 0.15, 1.5); },
     gong() { const t = ctx.currentTime; [[98, .3], [147, .15], [196, .12], [261, .08], [311, .06]].forEach(([f, a]) => tone(f, t, 3.2, 'sine', a)); noise(t, 0.2, 400, 0.15, 1); },
     alarm() { const t = ctx.currentTime; for (let k = 0; k < 2; k++) { tone(660, t + k * 0.35, 0.18, 'square', 0.05); tone(880, t + k * 0.35 + 0.17, 0.18, 'square', 0.05); } },
+    trumpet() { const t = ctx.currentTime; [[67, 0, .18], [67, .2, .12], [67, .34, .12], [72, .5, .5], [76, 1.05, .25], [79, 1.32, .9]].forEach(([n, d, len]) => {
+        const o = ctx.createOscillator(), o2 = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+        o.type = 'sawtooth'; o2.type = 'square'; o.frequency.value = midi(n); o2.frequency.value = midi(n) * 1.004;
+        f.type = 'lowpass'; f.frequency.setValueAtTime(900, t + d); f.frequency.linearRampToValueAtTime(3200, t + d + .06); f.frequency.linearRampToValueAtTime(1800, t + d + len);
+        const g2 = ctx.createGain(); g2.gain.value = .35; o.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(master);
+        g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.13, t + d + 0.03); g.gain.setValueAtTime(0.12, t + d + len - 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t + d + len);
+        o.start(t + d); o2.start(t + d); o.stop(t + d + len + .05); o2.stop(t + d + len + .05); });
+      tone(midi(48), t + .5, 1.8, 'triangle', .12); },
+    seal() { const t = ctx.currentTime; const o = tone(120, t, .25, 'sine', .45); o.frequency.exponentialRampToValueAtTime(50, t + .2); noise(t, .12, 900, .25, 1.2); },
+    secret() { const t = ctx.currentTime; [62, 65, 69, 72].forEach((n, k) => tone(midi(n - 12), t + k * .18, 1.2, 'sine', .08)); noise(t, 1.2, 5000, .03, 3); },
+    betrayal() { const t = ctx.currentTime; tone(midi(41), t, 1.4, 'sawtooth', .09); tone(midi(42), t, 1.4, 'sawtooth', .09); const c = noise(t + .05, .3, 2500, .4, 2); c.frequency.exponentialRampToValueAtTime(600, t + .3); tone(midi(29), t + .2, 1.6, 'sine', .3); },
     charge() { const t = ctx.currentTime; for (let k = 0; k < 10; k++) noise(t + k * 0.07 + Math.random() * 0.03, 0.05, 250 + Math.random() * 120, 0.18, 1.5); },
   };
   // musica: modo dorico su re, liuto pizzicato + bordone
@@ -581,6 +592,7 @@ async function onSpecial(t) {
   const ok = specialTargets().has(t);
   if (special === 'golem' || special === 'mago' || special === 'dragon') {
     if (!ok) return toast(special === 'dragon' ? 'Scegli un nemico confinante con almeno 2 armate.' : 'Scegli un tuo territorio.');
+    if (special === 'dragon' && allyWith(S.owner[t]) && !confirm(`${pn(S.owner[t])} è tuo alleato: attaccarlo rompe il patto. Vuoi tradirlo?`)) return;
     const kind = special; special = null; dragonMode = false;
     const r = await act(kind, kind === 'dragon' ? { to: t } : { t });
     if (!r.ok) render(); return;
@@ -594,6 +606,7 @@ async function onSpecial(t) {
   }
   if (mine(t)) { sel.src = t; render(); return; }
   if (!ok) return toast('Fuori gittata o non raggiungibile.');
+  if (allyWith(S.owner[t]) && !confirm(`${pn(S.owner[t])} è tuo alleato: attaccarlo rompe il patto. Vuoi tradirlo?`)) return;
   const from = sel.src, kind = special; clearSel();
   if (kind === 'air') await act('air', { from, to: t });
   else await act('attack', { from, to: t, dice: 3, naval: true });
@@ -617,7 +630,7 @@ function render() {
   if (S.phase === 'lobby') return renderLobby();
   if (loadedMap !== (S.mapId || 'eldoria')) { ensureMap(S.mapId); if (!$('#game').classList.contains('on')) show('game'); return; }
   if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); focusMap(); maybeFirstTutorial(); }
-  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
+  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); allianceUpdate(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
 }
 function hideOverlays() { $('#over').classList.remove('on'); $('#defend').classList.remove('on'); }
 
@@ -700,7 +713,7 @@ function renderMap() {
     el.classList.toggle('tgt', sel.tgt === t.id && myTurn());
     el.classList.toggle('hint', highlight.has(t.id) && (sel.tgt === null || !!special));
     el.classList.toggle('dim', (dim || !!special) && (myTurn() || S.phase === 'muster') && sel.src !== t.id && !highlight.has(t.id));
-    el.classList.toggle('ally', !!S.settings.teams && o !== S.me && allyOf(o, S.me));
+    el.classList.toggle('ally', (!!S.settings.teams && o !== S.me && allyOf(o, S.me)) || (o !== S.me && !!allyWith(o)));
     const b = document.getElementById('b' + t.id);
     const c = b.querySelector('.tok'), tx = b.querySelector('text');
     const n = S.armies[t.id];
@@ -869,15 +882,16 @@ function renderPanel() {
     }
   } else if (myPh() === 'reinforce') {
     const ri = MY().reinforceInfo || {};
-    h = `<div class="msg">Hai <b>${MY().reinforce}</b> armate da schierare. <span class="muted">(${ri.territories} territori${ri.continents?.length ? ' + bonus regni' : ''}${m.faction === 'umani' && S.settings.factions ? ' + 2 Umani' : ''})</span></div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}
+    h = `<div class="msg">Hai <b>${MY().reinforce}</b> armate da schierare. <span class="muted">(${ri.territories} territori${ri.continents?.length ? ' + bonus regni' : ''}${m.faction === 'umani' && S.settings.factions ? ' + 2 Umani' : ''}${ri.pact ? ` + ${ri.pact} patto` : ''}${ri.infamy ? ` − ${ri.infamy} infamia` : ''})</span></div>${qtySeg([[1, '+1'], [3, '+3'], [5, '+5'], ['all', 'Tutte']])}
       <div class="btns">${autoBtn()}${(S.myCards || []).length >= 3 ? '<button id="opencards">🃏 Tris</button>' : ''}</div>${specialsHtml()}`;
   } else if (myPh() === 'attack') {
     if (sel.src !== null && sel.tgt !== null) {
       const maxD = Math.min(3, S.armies[sel.src] - 1);
       if (diceSel > maxD) diceSel = Math.max(1, maxD);
-      h = `<div class="msg"><b>${esc(tname(sel.src))}</b> (${S.armies[sel.src]}) ⚔️ <b>${esc(tname(sel.tgt))}</b> (${S.armies[sel.tgt]})</div>
+      const traitor = allyWith(S.owner[sel.tgt]);
+      h = `<div class="msg"><b>${esc(tname(sel.src))}</b> (${S.armies[sel.src]}) ⚔️ <b>${esc(tname(sel.tgt))}</b> (${S.armies[sel.tgt]})</div>${traitor ? `<div class="battle underattack">🗡️ <b>${esc(pn(S.owner[sel.tgt]))} è tuo alleato.</b> Se attacchi rompi il patto: ${esc((PACTS[traitor.type] || {}).betray || '')}</div>` : ''}
         <div class="seg">${[1, 2, 3].map(d => `<button data-d="${d}" class="${diceSel === d ? 'on' : ''}" ${d > maxD ? 'disabled' : ''}>${d} ${d === 1 ? 'dado' : 'dadi'}</button>`).join('')}</div>
-        <div class="btns"><button class="primary" id="atk" ${maxD < 1 ? 'disabled' : ''}>⚔️ Attacca</button><button class="danger" id="blitz" ${maxD < 1 ? 'disabled' : ''}>⚡ Fino in fondo</button><button class="ghost" id="cancel" style="flex:0 0 52px;min-width:0">✕</button></div>`;
+        <div class="btns"><button class="primary" id="atk" ${maxD < 1 ? 'disabled' : ''}>${traitor ? '🗡️ Tradisci' : '⚔️ Attacca'}</button><button class="danger" id="blitz" ${maxD < 1 ? 'disabled' : ''}>⚡ Fino in fondo</button><button class="ghost" id="cancel" style="flex:0 0 52px;min-width:0">✕</button></div>`;
     } else {
       h = `<div class="msg">${sel.src !== null ? 'Ora tocca un nemico confinante.' : 'Tocca un tuo territorio (2+ armate) e poi un nemico confinante, oppure tocca direttamente il nemico.'}</div>
         ${specialsHtml()}<div class="btns"><button id="endatk">Fine attacchi →</button><button id="endturn" class="ghost">Termina turno</button></div>`;
@@ -968,15 +982,15 @@ function renderOver() {
   const o = $('#over');
   if (S.phase !== 'over') { o.classList.remove('on'); return; }
   if (o.dataset.shown === String(S.version)) return;
-  const w = S.players[S.winner], won = S.winnerTeam ? me().team === S.winnerTeam : S.winner === S.me;
-  $('#overbox').innerHTML = `<div class="trophy">${won ? '🏆' : '⚔️'}</div><h2 style="text-align:center">${S.winnerTeam ? `Vince la Squadra ${S.winnerTeam}!` : `${esc(w?.name)} conquista Eldoria!`}</h2>
+  const w = S.players[S.winner], won = S.peace ? S.peace.includes(S.me) : S.winnerTeam ? me().team === S.winnerTeam : S.winner === S.me;
+  $('#overbox').innerHTML = `<div class="trophy">${won ? '🏆' : '⚔️'}</div><h2 style="text-align:center">${S.peace ? `🕊️ Pace in Eldoria! Vincono ${S.peace.map(k => esc(pn(k))).join(', ')}` : S.winnerTeam ? `Vince la Squadra ${S.winnerTeam}!` : `${esc(w?.name)} conquista Eldoria!`}</h2>
     <div class="muted" style="text-align:center">${won ? 'Gloria eterna a te!' : 'Sarà per la prossima battaglia.'} Obiettivi svelati:</div>
     <table>${S.players.map((p, i) => `<tr><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td><b>${esc(p.name)}</b>${S.settings.teams ? ` <span class="tag">Sq. ${p.team}</span>` : ''}<br><span class="muted">${esc(S.objectives?.[i] || '')}</span></td><td>${p.territories}</td></tr>`).join('')}</table>
     ${(() => { const o = S.players.slice().sort((a, b) => (b.gold || 0) - (a.gold || 0))[0]; return o && o.gold > 100 ? `<div class="box" style="text-align:center">🔮 Miglior oracolo: <b>${esc(o.name)}</b> con ${o.gold} oro</div>` : ''; })()}
     <div class="muted" style="text-align:center">👑 Le corone guadagnate arrivano nel tuo profilo: spendile in Armeria.</div>
     <div class="btns"><button id="overArm">🛡️ Armeria</button>${isHost() ? '<button class="primary" id="rematch">⚔️ Rivincita</button>' : ''}<button id="seeMap">Guarda la mappa</button></div>`;
   o.classList.add('on'); o.dataset.shown = S.version;
-  Audio.play(won ? 'fanfare' : 'lose');
+  Audio.play(won ? 'fanfare' : 'lose'); if (S.peace) { Audio.play('trumpet'); Narrator.say(pickL(NARR.peace), { banner: false, prio: 3 }); }
   $('#seeMap').onclick = () => o.classList.remove('on');
   $('#overArm').onclick = openArmory;
   const rm = $('#rematch'); if (rm) rm.onclick = () => act('rematch');
@@ -1079,6 +1093,13 @@ const NARR = {
   mago: ['Il mago di {a} evoca nuove armate a {t}!', 'Lampi e scintille: rinforzi magici per {a} a {t}!'],
   golem: ['Un golem di pietra si erge a difesa di {t}.'],
   myTurn: ['Tocca a te, comandante!', 'È il tuo momento, comandante. Eldoria ti guarda.', 'Il destino è nelle tue mani: tocca a te!'],
+  pactPublic: ['Squillino le trombe! {a} e {b} stringono un patto di alleanza davanti a tutta Eldoria!', 'Un patto solenne: {a} e {b} combatteranno fianco a fianco!'],
+  pactSecret: ['Nell\'ombra, {a} e {b} stringono un patto segreto.'],
+  pactMadePublic: ['Il segreto è svelato per volontà dei firmatari: {a} e {b} sono alleati!'],
+  pactExposed: ['Le spie hanno parlato: {a} e {b} erano segretamente alleati!'],
+  betrayal: ['Tradimento! {a} pugnala alle spalle il suo alleato {b}!', 'Infamia! {a} rompe il patto e attacca {b}!'],
+  dissolved: ['{a} e {b} sciolgono la loro alleanza. Le strade si dividono.'],
+  peace: ['Pace in Eldoria! Le spade tornano nei foderi.'],
   underAttack: ['Allarme! {a} attacca {t}!', 'Ai posti di combattimento: {a} è alle porte di {t}!'],
 };
 const Narrator = (() => {
@@ -1266,6 +1287,95 @@ const FX = {
   myTurn() { Narrator.say(pickL(NARR.myTurn), { prio: 2, banner: false }); },
   eliminated(name) { Audio.play('gong'); eliminationFx(name); },
 };
+
+/* =========================================================================
+   DIPLOMAZIA: alleanze pubbliche e segrete
+   ========================================================================= */
+let PACTS = {};
+fetch('/pacts.json').then(r => r.json()).then(d => { PACTS = d; }).catch(() => {});
+const pn = i => S.players[i] ? S.players[i].name : '?';
+const myPacts = () => (S.pacts || []).filter(p => p.mine);
+const allyWith = i => myPacts().find(p => p.a === i || p.b === i);
+function pactBox(type, title) {
+  const P = PACTS[type]; if (!P) return '';
+  return `<div class="pactinfo ${type}"><b>${P.icon} ${esc(title || P.name)}</b>
+    <div class="pl">✅ ${P.bonus.map(esc).join('<br>✅ ')}</div><div class="mi">⚠️ ${P.malus.map(esc).join('<br>⚠️ ')}</div><div class="muted">🗡️ ${esc(P.betray)}</div></div>`;
+}
+let seenAllyEv = null, seenProp = new Set();
+function allianceUpdate(prev) {
+  // proposte in arrivo
+  const inc = (S.proposals || []).filter(p => p.to === S.me);
+  const box = $('#allyprop');
+  const pr = inc.find(p => !seenProp.has(p.id));
+  if (pr && !box.classList.contains('on')) {
+    seenProp.add(pr.id);
+    $('#allypropbox').innerHTML = `<div class="tut"><div class="big">${pr.type === 'secret' ? '🕯️' : '🤝'}</div><h2>Proposta di alleanza</h2>
+      <p><b>${esc(pn(pr.from))}</b> ti propone un <b>${pr.type === 'secret' ? 'patto segreto' : 'patto pubblico'}</b>.</p>${pactBox(pr.type)}
+      <div class="btns"><button class="ghost" id="prNo">Rifiuta</button><button class="primary" id="prYes">🤝 Accetta</button></div></div>`;
+    box.classList.add('on'); Audio.play(pr.type === 'secret' ? 'secret' : 'seal'); vib([60, 40, 60]);
+    Narrator.say(`${pn(pr.from)} ti propone un ${pr.type === 'secret' ? 'patto segreto' : 'patto di alleanza'}.`, { banner: false, prio: 2 });
+    $('#prNo').onclick = () => { box.classList.remove('on'); act('respond', { proposal: pr.id, accept: false }); };
+    $('#prYes').onclick = () => { box.classList.remove('on'); act('respond', { proposal: pr.id, accept: true }); };
+  }
+  if (box.classList.contains('on') && !inc.length) box.classList.remove('on');
+  // eventi diplomatici
+  const evs = S.allyEvents || [];
+  const maxId = evs.length ? evs[evs.length - 1].id : 0;
+  if (seenAllyEv === null) { seenAllyEv = maxId; return; }
+  for (const ev of evs) if (ev.id > seenAllyEv) allyEventFx(ev);
+  seenAllyEv = Math.max(seenAllyEv, maxId);
+}
+function allyEventFx(ev) {
+  const v = { a: pn(ev.a), b: pn(ev.b) };
+  const mine = ev.a === S.me || ev.b === S.me;
+  if (ev.kind === 'declined') { if (ev.a === S.me) toast(`❌ ${pn(ev.b)} ha rifiutato la tua proposta.`, 3500); return; }
+  if (ev.kind === 'formed' && ev.type === 'public') { Audio.play('trumpet'); setTimeout(() => Audio.play('seal'), 1500); parchment('public', `Patto di alleanza`, `${v.a} e ${v.b}`, mine); Narrator.say(fill(pickL(NARR.pactPublic), v), { prio: 3 }); }
+  else if (ev.kind === 'formed') { Audio.play('secret'); parchment('secret', 'Patto segreto', `${v.a} e ${v.b}`, true); Narrator.say(fill(pickL(NARR.pactSecret), v), { prio: 3 }); }
+  else if (ev.kind === 'public') { Audio.play('trumpet'); setTimeout(() => Audio.play('seal'), 1500); parchment('public', 'Il patto è reso pubblico', `${v.a} e ${v.b}`, mine); Narrator.say(fill(pickL(NARR.pactMadePublic), v), { prio: 3 }); }
+  else if (ev.kind === 'exposed') { Audio.play('alarm'); parchment('exposed', 'Patto segreto scoperto!', `${v.a} e ${v.b}`, false); Narrator.say(fill(pickL(NARR.pactExposed), v), { prio: 3 }); }
+  else if (ev.kind === 'betrayal') { Audio.play('betrayal'); parchment('betrayal', 'Tradimento!', `${v.a} ha attaccato ${v.b}`, false, ev); Narrator.say(fill(pickL(NARR.betrayal), v), { prio: 3 }); shake(9, 600); }
+  else if (ev.kind === 'dissolved') { Audio.play('seal'); toast(`✂️ ${v.a} e ${v.b} hanno sciolto l'alleanza.`, 3500); Narrator.say(fill(pickL(NARR.dissolved), v), { prio: 1 }); }
+}
+function parchment(kind, title, who, showTerms, ev) {
+  const el = $('#parch');
+  const terms = kind === 'betrayal'
+    ? `<div class="pterms">${ev && ev.type === 'public' ? `⚖️ ${esc(pn(ev.a))} è coperto d'infamia: −3 rinforzi per 2 giri e −50 oro. ${esc(pn(ev.b))} riceve 3 armate di vendetta.` : `⚖️ Il complotto è svelato: ${esc(pn(ev.a))} perde 25 oro.`}</div>`
+    : showTerms ? pactBox(kind === 'secret' ? 'secret' : 'public', 'Le vostre condizioni') : '';
+  el.className = 'parch on ' + kind;
+  el.innerHTML = `<div class="scroll"><div class="rod"></div><div class="paper"><div class="ptitle">${kind === 'betrayal' ? '🗡️' : kind === 'secret' ? '🕯️' : kind === 'exposed' ? '🔍' : '🎺'} ${esc(title)}</div>
+    <div class="pwho">${esc(who)}</div>${kind === 'public' || kind === 'secret' ? `<div class="pseal">${kind === 'secret' ? '🖤' : '🔴'}</div>` : kind === 'betrayal' ? '<div class="pseal broken">💔</div>' : ''}${terms}
+    <button class="ghost" id="parchOk">Chiudi</button></div><div class="rod"></div></div>`;
+  $('#parchOk').onclick = () => el.classList.remove('on');
+  clearTimeout(parchment.h); parchment.h = setTimeout(() => el.classList.remove('on'), showTerms ? 9000 : 5500);
+}
+function renderDiplomacy() {
+  if (!S.owner) return '<div class="muted">La diplomazia si apre quando inizia la partita.</div>';
+  if (S.settings.teams) return '<div class="muted">In modalità squadre le alleanze sono già decise dalle squadre.</div>';
+  let h = '';
+  if (S.infamy) h += `<div class="box" style="border:1px solid #a8483e">⚖️ Sei coperto d'infamia fino al giro ${S.infamy}: −3 rinforzi e nessuno accetta patti da te.</div>`;
+  const mineP = myPacts();
+  h += `<h3>🤝 Le tue alleanze</h3>`;
+  h += mineP.length ? mineP.map(p => { const o = p.a === S.me ? p.b : p.a; const P = PACTS[p.type] || {};
+    return `<div class="pactrow"><div><span class="dot" style="background:${COLORS[S.players[o].color]}"></span> <b>${esc(pn(o))}</b> · ${P.icon || ''} ${esc(P.name || '')}${p.exposed ? ' <span class="tag">scoperto</span>' : ''}<div class="muted">dal giro ${p.since}${S.allyObjectives && S.allyObjectives[o] ? ` · 🎯 il suo obiettivo: ${esc(S.allyObjectives[o])}` : ''}</div></div>
+      <div class="btns">${p.type === 'secret' ? `<button data-mkpub="${esc(S.players[o].id)}">📜 Rendi pubblico</button>` : ''}<button class="ghost" data-dissolve="${esc(S.players[o].id)}">✂️ Sciogli</button></div></div>`; }).join('') : '<div class="muted">Nessuna alleanza. Proponine una qui sotto.</div>';
+  const inc = (S.proposals || []).filter(p => p.to === S.me), out = (S.proposals || []).filter(p => p.from === S.me);
+  if (inc.length) h += `<h3>📨 Proposte ricevute</h3>` + inc.map(p => `<div class="pactrow"><div><b>${esc(pn(p.from))}</b> · ${p.type === 'secret' ? '🕯️ segreto' : '📜 pubblico'}</div><div class="btns"><button class="ghost" data-resp="${p.id}:0">Rifiuta</button><button class="primary" data-resp="${p.id}:1">Accetta</button></div></div>`).join('');
+  if (out.length) h += `<div class="muted">In attesa di risposta: ${out.map(p => esc(pn(p.to))).join(', ')}</div>`;
+  const others = S.players.map((p, i) => i).filter(i => i !== S.me && S.players[i].alive && !allyWith(i));
+  h += `<h3>✉️ Proponi un patto</h3>` + (others.length ? others.map(i => { const pend = out.some(p => p.to === i);
+    return `<div class="pactrow"><div><span class="dot" style="background:${COLORS[S.players[i].color]}"></span> <b>${esc(emb(S.players[i]) + pn(i))}</b> <span class="muted">${S.players[i].territories} terr.</span></div>
+      <div class="btns">${pend ? '<span class="muted">⏳ inviata</span>' : `<button data-prop="${esc(S.players[i].id)}:public">📜 Pubblico</button><button data-prop="${esc(S.players[i].id)}:secret">🕯️ Segreto</button>`}</div></div>`; }).join('') : '<div class="muted">Sei già alleato con tutti.</div>');
+  const pubs = (S.pacts || []).filter(p => !p.mine);
+  if (pubs.length) h += `<h3>🌍 Alleanze note</h3>` + pubs.map(p => `<div class="muted">${(PACTS[p.type] || {}).icon || '📜'} ${esc(pn(p.a))} + ${esc(pn(p.b))}${p.exposed ? ' (patto segreto scoperto)' : ''}</div>`).join('');
+  h += `<details><summary class="muted" style="cursor:pointer;padding:6px 0">Regole dei patti</summary>${pactBox('public')}${pactBox('secret')}<div class="muted">🕊️ Se tutti i giocatori rimasti sono alleati tra loro da almeno ${S.pactRounds || 2} giri, la partita finisce in pace e vincono tutti insieme.</div></details>`;
+  return h;
+}
+function bindDiplomacy(B) {
+  B.querySelectorAll('[data-prop]').forEach(b => b.onclick = async () => { const [to, pact] = b.dataset.prop.split(':'); const r = await act('propose', { to, pact }); if (r.ok) { toast('✉️ Proposta inviata'); Audio.play('seal'); } });
+  B.querySelectorAll('[data-resp]').forEach(b => b.onclick = () => { const [id, ok] = b.dataset.resp.split(':'); act('respond', { proposal: +id, accept: ok === '1' }); });
+  B.querySelectorAll('[data-mkpub]').forEach(b => b.onclick = () => act('makePublic', { with: b.dataset.mkpub }));
+  B.querySelectorAll('[data-dissolve]').forEach(b => b.onclick = () => { if (confirm('Sciogliere l\'alleanza? Non ci sono penalità, ma il patto finisce.')) act('dissolve', { with: b.dataset.dissolve }); });
+}
 
 /* =========================================================================
    PROFILO, CORONE E ARMERIA
@@ -1495,10 +1605,12 @@ function renderDrawer() {
       <div class="chatlist" id="chatlist"></div>
       <div class="reacts">${(dmTo ? ['🤝 Tregua?', '⚔️ Alleanza?', '🙏 Non attaccarmi', '🎯 Attacchiamo insieme', '😈 Patto rotto'] : ['👍', '😂', '😱', '😡', '🤝', '⚔️', '🐉', '👑', '🙏', '💀']).map(e => `<button data-re="${esc(e)}" style="${dmTo ? 'font-size:13px' : ''}">${esc(e)}</button>`).join('')}</div>
       <div class="chatin"><input id="chatin" maxlength="240" placeholder="${dmTo ? 'Messaggio privato a ' + esc(dmName) + '…' : 'Messaggio a tutti… (alleanze, minacce, scuse)'}"><button id="chatsend" class="primary">➤</button></div>`;
+  } else if (tab === 'diplo') {
+    h = renderDiplomacy();
   } else if (tab === 'players') {
     h = `<table><tr><th></th><th>Giocatore</th><th>Terr.</th><th>Armate</th><th>🃏</th><th>💰</th></tr>${S.players.map((p, i) => {
       const f = S.settings.factions && FACTIONS[p.faction];
-      return `<tr style="${p.alive ? '' : 'opacity:.4'}"><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td>${i === S.current ? '▶ ' : ''}${esc(emb(p))}${esc(p.name)}${i === S.me ? ' (tu)' : ''}${f ? ' ' + f.icon : ''}${S.settings.teams ? ` <span class="tag">Sq.${p.team}</span>` : ''}${p.alive ? '' : ' ☠'}${p.left ? ' 🏳' : ''}${p.autopilot && !p.bot ? ' 🤖' : ''}${p.connected || p.bot ? '' : ' 📴'}</td><td>${p.territories}</td><td>${p.armies}</td><td>${p.cards}</td><td>${p.gold ?? ''}</td></tr>`;
+      return `<tr style="${p.alive ? '' : 'opacity:.4'}"><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td>${i === S.current ? '▶ ' : ''}${esc(emb(p))}${esc(p.name)}${i === S.me ? ' (tu)' : ''}${f ? ' ' + f.icon : ''}${S.settings.teams ? ` <span class="tag">Sq.${p.team}</span>` : ''}${i !== S.me && allyWith(i) ? ' 🤝' : ''}${(S.pacts || []).some(x => !x.mine && (x.a === i || x.b === i)) ? ' 📜' : ''}${p.alive ? '' : ' ☠'}${p.left ? ' 🏳' : ''}${p.autopilot && !p.bot ? ' 🤖' : ''}${p.connected || p.bot ? '' : ' 📴'}</td><td>${p.territories}</td><td>${p.armies}</td><td>${p.cards}</td><td>${p.gold ?? ''}</td></tr>`;
     }).join('')}</table><div class="muted">💰 = oro delle scommesse: si punta sulle battaglie degli altri mentre si aspetta.</div>`;
   } else if (tab === 'log') {
     const nw = (S.news || []).slice().reverse();
@@ -1521,6 +1633,7 @@ function renderDrawer() {
   B.innerHTML = h;
   if (tab === 'chat') { B.querySelectorAll('[data-dm]').forEach(b => b.onclick = () => { dmTo = b.dataset.dm || null; if (dmTo) dmUnread[dmTo] = 0; renderDrawer(); }); renderChatInto($('#chatlist')); const i = $('#chatin'); $('#chatsend').onclick = () => sendChat(i); i.onkeydown = e => { if (e.key === 'Enter') sendChat(i); }; B.querySelectorAll('[data-re]').forEach(b => b.onclick = () => sendChat(null, b.dataset.re)); B.scrollTop = B.scrollHeight; }
   B.querySelectorAll('[data-ci]').forEach(e => e.onclick = () => { const i = +e.dataset.ci; selCards = selCards.includes(i) ? selCards.filter(x => x !== i) : [...selCards, i].slice(-3); renderDrawer(); });
+  if (tab === 'diplo') bindDiplomacy(B);
   const on = (id, f) => { const e = B.querySelector('#' + id); if (e) e.onclick = f; };
   on('trade', async () => { const r = await act('trade', { cards: selCards }); if (r.ok) { selCards = []; $('#drawer').classList.remove('on'); Audio.play('win'); } });
   on('forfeit', () => { if (confirm('Vuoi davvero abbandonare? Un bot prenderà il tuo posto.')) act('forfeit'); });

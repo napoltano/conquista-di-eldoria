@@ -116,6 +116,17 @@ const SHOP = {
   mago:    { name: 'Mago', icon: '🧙', price: 30, desc: '+4 armate subito su un tuo territorio.' },
 };
 const AIR_RANGE = 340, NAVAL_RANGE = 420;
+const PACTS = {
+  public: { name: 'Patto pubblico', icon: '📜',
+    bonus: ['+1 armata di rinforzo per ogni alleato pubblico (massimo +2)', 'Sostegno: in difesa +1 al dado più alto se il territorio confina con un tuo alleato'],
+    malus: ['Tassa del patto: −10 oro a ogni giro', 'Tutti sanno della vostra alleanza'],
+    betray: 'Chi tradisce subisce l\'Infamia: −3 rinforzi per 2 giri e −50 oro. La vittima riceve 3 armate di vendetta.' },
+  secret: { name: 'Patto segreto', icon: '🕯️',
+    bonus: ['Contrabbando: +10 oro a ogni giro', 'Spie: vedete l\'obiettivo segreto l\'uno dell\'altro'],
+    malus: ['Nessun aiuto militare', 'A ogni giro le spie nemiche possono scoprirlo (12%)'],
+    betray: 'Chi tradisce svela a tutti il complotto e perde 25 oro.' },
+};
+const PROPOSAL_MS = 60000, PEACE_ROUNDS = 2;
 
 // ---------- cronaca epica ----------
 const pick = (arr, rnd) => arr[Math.floor(rnd() * arr.length)];
@@ -163,7 +174,7 @@ class Game {
     const color = COLORS.find(c => !used.has(c.id)).id;
     const usedF = new Set(this.players.map(p => p.faction));
     const faction = FACTION_IDS.find(f => !usedF.has(f)) || FACTION_IDS[this.players.length % FACTION_IDS.length];
-    this.players.push({ id, name: String(name).slice(0, 18) || 'Giocatore', color, faction, team: 0, bot, alive: true, cards: [], objective: null, connected: true, look: bot ? { shape: 'scudo', pattern: 'nessuno', emblem: '🤖' } : null, kills: 0 });
+    this.players.push({ id, name: String(name).slice(0, 18) || 'Giocatore', color, faction, team: 0, bot, alive: true, cards: [], objective: null, connected: true, look: bot ? { shape: 'scudo', pattern: 'nessuno', emblem: '' } : null, kills: 0 });
     this.autoTeams();
     // con tanti giocatori proponi un timer, se l'host non l'ha mai toccato
     if (this.players.length >= 7 && !this.settings.timerTouched && !this.settings.turnSeconds) this.settings.turnSeconds = 90;
@@ -270,6 +281,7 @@ class Game {
     });
     this.golems = {};
     this.bets = []; this.betResults = [];
+    this.alliances = []; this.proposals = []; this.infamy = {}; this.allyEvents = []; this.peace = null;
     // ordine dei turni: per giocatore, oppure per squadra se i compagni giocano insieme
     this.teamSim = !!(T && this.settings.teamTurns);
     this.units = this.teamSim ? [...new Set(this.players.map(p => p.team))] : this.players.map((_, i) => i);
@@ -327,7 +339,11 @@ class Game {
     const bonuses = [];
     for (const c of this.M.MAP.continents) if (this.ownsContinent(i, c.id)) { base += c.bonus; bonuses.push(c.id); }
     if (this.fac(i) === 'umani') base += 2;
-    return { total: base, territories: terr, continents: bonuses };
+    const pub = Math.min(2, this.alliesOf(i, 'public').length);
+    let pact = 0, infamy = 0;
+    if (pub) { base += pub; pact = pub; }
+    if (this.infamy && this.infamy[i] >= this.turnNo) { infamy = Math.min(3, base - 1); base -= infamy; }
+    return { total: base, territories: terr, continents: bonuses, pact, infamy };
   }
 
   nextTradeValue() { return this.tradesDone < ESCALATE.length ? ESCALATE[this.tradesDone] : 15 + 5 * (this.tradesDone - ESCALATE.length + 1); }
@@ -417,6 +433,8 @@ class Game {
   // ------------- giri e turni -------------
   startRound() {
     this.players.forEach(p => { if ((p.gold ?? 100) < 10) p.gold = (p.gold || 0) + 10; });
+    this.allianceRound();
+    if (this.phase === 'over') return;
     if (this.settings.simReinforce) return this.startMuster();
     this.startUnit();
   }
@@ -561,6 +579,8 @@ class Game {
     if (this.ally(this.owner[to], i)) return this.err(this.owner[to] === i ? 'Non puoi attaccare un tuo territorio.' : 'Non puoi attaccare un alleato.');
     if (this.armies[from] < 2) return this.err('Servono almeno 2 armate per attaccare.');
     const pl = this.players[i];
+    if (naval && (!pl.items || !pl.items.galeone)) return this.err('Non hai galeoni: comprane uno in bottega.');
+    if (this.allied(i, this.owner[to])) this.betray(i, this.owner[to]);
     if (naval) {
       if (!pl.items || !pl.items.galeone) return this.err('Non hai galeoni: comprane uno in bottega.');
       if (!this.M.MAP.territories[from].coastal || !this.M.MAP.territories[to].coastal) return this.err('Lo sbarco parte e arriva su territori costieri.');
@@ -688,6 +708,7 @@ class Game {
     if (this.owner[from] !== i) return this.err('Decolla da un tuo territorio.');
     if (this.ally(this.owner[to], i)) return this.err('Scegli un bersaglio nemico.');
     if (this.M.dist(from, to) > AIR_RANGE) return this.err('Bersaglio fuori gittata.');
+    if (this.allied(i, this.owner[to])) this.betray(i, this.owner[to]);
     st.airUsed++;
     const dice = rollN(3, this.rnd);
     if (this.golems[to] !== undefined) { /* il golem non ferma gli aerei */ }
@@ -748,6 +769,7 @@ class Game {
     if ((fa === 'orchi' && ad === 3) || (fa === 'pirati' && this.M.SEA.has(`${from}-${to}`))) { if (A[0] < 6) { A[0]++; mods.a = true; } }
     if (naval && !mods.a && A[0] < 6) { A[0]++; mods.a = true; }
     if ((fd === 'nani' || (this.golems && this.golems[to] !== undefined)) && D[0] < 6) { D[0]++; mods.d = true; }
+    if (!mods.d && D[0] < 6 && this.alliesOf(defender, 'public').some(k => k !== i && [...this.M.ADJ[to]].some(u => this.owner[u] === k))) { D[0]++; mods.d = true; mods.support = true; }
     A.sort((x, y) => y - x); D.sort((x, y) => y - x);
     let la = 0, ld = 0;
     for (let k = 0; k < Math.min(ad, dd); k++) { if (A[k] > D[k]) ld++; else la++; }
@@ -824,6 +846,7 @@ class Game {
     if (this.ally(this.owner[to], i)) return this.err('Scegli un territorio nemico.');
     if (![...this.M.ADJ[to]].some(u => this.owner[u] === i)) return this.err('Il drago può colpire solo territori confinanti con i tuoi.');
     if (this.armies[to] < 2) return this.err('Lì c\'è una sola armata: il drago non serve.');
+    if (this.allied(i, this.owner[to])) this.betray(i, this.owner[to]);
     const kill = Math.min(5, Math.floor(this.armies[to] / 2));
     this.armies[to] -= kill; pl.dragons--;
     this.lastDragon = { to, kill, by: i, at: Date.now() };
@@ -958,6 +981,11 @@ class Game {
     this.battles = [];
     const T = this.settings.teams;
     this.winnerTeam = T ? this.players[i].team : null;
+    if (this.peace) {
+      this.addLog(`🕊️ Pace di Eldoria! Vincono insieme: ${this.peace.map(k => this.nameOf(k)).join(', ')}.`);
+      this.addNews('continent', { p: 'l\'alleanza di ' + this.peace.map(k => this.nameOf(k)).join(' e '), c: 'Eldoria in pace' });
+      this.bump(true); return true;
+    }
     this.addLog(T
       ? `🏆 Vince la Squadra ${this.players[i].team}: ${this.players.filter(p => p.team === this.players[i].team).map(p => p.name).join(', ')}!`
       : `🏆 ${this.nameOf(i)} ha vinto! Obiettivo: ${objectiveText(this.players[i].objective, this.colorsById, this.M)}`);
@@ -973,6 +1001,114 @@ class Game {
     this.addLog(`${this.players[i].name} ha abbandonato: ora gioca un bot al suo posto.`);
     this.bump();
     return { ok: true };
+  }
+
+  // ------------- diplomazia: alleanze pubbliche e segrete -------------
+  allianceOf(i, j) { return (this.alliances || []).find(a => (a.a === i && a.b === j) || (a.a === j && a.b === i)); }
+  allied(i, j) { return i !== j && !!this.allianceOf(i, j); }
+  alliesOf(i, type) { return (this.alliances || []).filter(a => (a.a === i || a.b === i) && (!type || a.type === type)).map(a => (a.a === i ? a.b : a.a)); }
+  allyEvent(kind, a, b, extra = {}) {
+    const al = this.allianceOf(a, b);
+    const ev = { id: (this.aeSeq = (this.aeSeq || 0) + 1), kind, a, b, at: Date.now(), ...extra };
+    this.allyEvents.push(ev); if (this.allyEvents.length > 20) this.allyEvents.shift();
+    return ev;
+  }
+  propose(id, toId, type) {
+    const i = this.idx(id), j = this.idx(toId);
+    if (this.settings.teams) return this.err('In modalità squadre le alleanze sono già decise.');
+    if (!['setup', 'muster', 'turn'].includes(this.phase)) return this.err('Le alleanze si stringono durante la partita.');
+    if (i < 0 || j < 0 || i === j) return this.err('Giocatore non valido.');
+    if (!this.players[i].alive || !this.players[j].alive) return this.err('Quel giocatore non è più in gioco.');
+    if (!PACTS[type]) return this.err('Tipo di patto non valido.');
+    if (this.allied(i, j)) return this.err('Siete già alleati.');
+    if (this.infamy[i] >= this.turnNo) return this.err('Sei coperto d\'infamia: nessuno si fida di te per ora.');
+    this.proposals = (this.proposals || []).filter(p => !(p.from === i && p.to === j));
+    if (this.proposals.some(p => p.from === j && p.to === i)) return this.err(`${this.nameOf(j)} ti ha già proposto un patto: rispondi a quello.`);
+    this.proposals.push({ id: (this.prSeq = (this.prSeq || 0) + 1), from: i, to: j, type, at: Date.now() });
+    this.bump();
+    return { ok: true };
+  }
+  respond(id, prId, accept) {
+    const j = this.idx(id);
+    const pr = (this.proposals || []).find(p => p.id === prId && p.to === j);
+    if (!pr) return this.err('Proposta scaduta.');
+    this.proposals = this.proposals.filter(p => p !== pr);
+    if (!accept) { this.allyEvent('declined', pr.from, pr.to, { type: pr.type, secret: true }); this.bump(); return { ok: true }; }
+    if (!this.players[pr.from].alive || !this.players[pr.to].alive || this.allied(pr.from, pr.to)) { this.bump(); return { ok: true }; }
+    this.alliances.push({ id: (this.alSeq = (this.alSeq || 0) + 1), a: pr.from, b: pr.to, type: pr.type, since: this.turnNo || 0, exposed: false });
+    this.allyEvent('formed', pr.from, pr.to, { type: pr.type, secret: pr.type === 'secret' });
+    if (pr.type === 'public') this.addLog(`📜 ${this.nameOf(pr.from)} e ${this.nameOf(pr.to)} stringono un patto di alleanza pubblico!`);
+    this.bump();
+    return { ok: true };
+  }
+  makePublic(id, otherId) {
+    const i = this.idx(id), j = this.idx(otherId);
+    const al = this.allianceOf(i, j);
+    if (!al) return this.err('Non siete alleati.');
+    if (al.type === 'public') return this.err('Il patto è già pubblico.');
+    al.type = 'public'; al.exposed = false;
+    this.allyEvent('public', al.a, al.b, { type: 'public', by: i });
+    this.addLog(`📜 ${this.nameOf(i)} rende pubblico il patto con ${this.nameOf(j)}!`);
+    this.bump();
+    return { ok: true };
+  }
+  dissolve(id, otherId) {
+    const i = this.idx(id), j = this.idx(otherId);
+    const al = this.allianceOf(i, j);
+    if (!al) return this.err('Non siete alleati.');
+    this.alliances = this.alliances.filter(x => x !== al);
+    const secret = al.type === 'secret' && !al.exposed;
+    this.allyEvent('dissolved', i, j, { type: al.type, secret, by: i });
+    if (!secret) this.addLog(`✂️ ${this.nameOf(i)} scioglie l'alleanza con ${this.nameOf(j)}.`);
+    this.bump();
+    return { ok: true };
+  }
+  betray(i, j) {
+    const al = this.allianceOf(i, j); if (!al) return;
+    this.alliances = this.alliances.filter(x => x !== al);
+    const p = this.players[i];
+    if (al.type === 'public') {
+      this.infamy[i] = (this.turnNo || 0) + 2;
+      p.gold = Math.max(0, (p.gold || 0) - 50);
+      const ts = this.owner.map((o, t) => (o === j ? t : -1)).filter(t => t >= 0);
+      if (ts.length) { const t = ts.sort((x, y) => this.armies[y] - this.armies[x])[0]; this.armies[t] += 3; }
+    } else p.gold = Math.max(0, (p.gold || 0) - 25);
+    this.allyEvent('betrayal', i, j, { type: al.type, by: i });
+    this.addLog(`🗡️ TRADIMENTO! ${this.nameOf(i)} attacca il suo alleato ${this.nameOf(j)}: il patto ${al.type === 'public' ? 'pubblico' : 'segreto'} è rotto!`);
+    this.addNews('heroicDefense', { t: 'il patto', d: this.nameOf(j), p: this.nameOf(i), n: 0 });
+    this.news[this.news.length - 1].msg = `🗡️ Tradimento! ${this.nameOf(i)} pugnala alle spalle ${this.nameOf(j)}${al.type === 'secret' ? ' e svela il loro patto segreto' : ''}!`;
+  }
+  // effetti di inizio giro: oro, tasse, spie, scadenze, pace
+  allianceRound() {
+    this.proposals = (this.proposals || []).filter(p => Date.now() - p.at < PROPOSAL_MS && this.players[p.from].alive && this.players[p.to].alive);
+    for (const al of this.alliances || []) {
+      if (!this.players[al.a].alive || !this.players[al.b].alive) continue;
+      for (const k of [al.a, al.b]) {
+        const p = this.players[k];
+        if (al.type === 'secret') p.gold = (p.gold || 0) + 10;
+        else p.gold = Math.max(0, (p.gold || 0) - 10);
+      }
+      if (al.type === 'secret' && !al.exposed && this.rnd() < 0.12) {
+        al.exposed = true;
+        this.allyEvent('exposed', al.a, al.b, { type: 'secret' });
+        this.addLog(`🔍 Le spie scoprono un patto segreto tra ${this.nameOf(al.a)} e ${this.nameOf(al.b)}!`);
+      }
+    }
+    this.alliances = (this.alliances || []).filter(al => this.players[al.a].alive && this.players[al.b].alive);
+    // pace: tutti i sopravvissuti alleati tra loro da almeno PEACE_ROUNDS giri
+    const alive = this.players.map((p, k) => k).filter(k => this.players[k].alive);
+    if (alive.length >= 2 && !this.settings.teams) {
+      let ok = true;
+      for (let x = 0; x < alive.length && ok; x++) for (let y = x + 1; y < alive.length && ok; y++) {
+        const al = this.allianceOf(alive[x], alive[y]);
+        if (!al || (this.turnNo || 0) - al.since < PEACE_ROUNDS) ok = false;
+      }
+      if (ok) { this.peace = alive; this.win(alive[0]); }
+    }
+  }
+  pactsView(me) {
+    const vis = al => al.type === 'public' || al.exposed || al.a === me || al.b === me;
+    return (this.alliances || []).filter(vis).map(al => ({ a: al.a, b: al.b, type: al.type, since: al.since, exposed: al.exposed, mine: al.a === me || al.b === me }));
   }
 
   // ------------- scommesse degli spettatori -------------
@@ -1077,6 +1213,7 @@ class Game {
         gold: p.gold ?? 100, items: p.items || {}, look: p.look || null, profileId: p.profileId || null,
       })),
       bets: this.bets || [], betResults: (this.betResults || []).slice(-10),
+      peace: this.peace || null, pactRounds: PEACE_ROUNDS,
       log: this.log.slice(-60), news: this.news.slice(-30),
       current: this.current, active: this.active, tp: tpPub, turnNo: this.turnNo, teamSim: !!this.teamSim,
       muster: this.muster ? Object.fromEntries(Object.entries(this.muster).map(([k, v]) => [k, { pending: v.pending, ready: v.ready, info: v.info }])) : null,
@@ -1089,11 +1226,18 @@ class Game {
       targets: territoryTargets(Math.max(2, this.players.length), this.M.N),
       nextTrade: this.settings.escalating && this.owner ? this.nextTradeValue() : null,
     };
+    if (me < 0) { pub.pacts = this.pactsView(-1); pub.allyEvents = (this.allyEvents || []).filter(ev => !ev.secret).slice(-6); }
     if (me >= 0) {
       const p = this.players[me];
       pub.me = me;
       pub.myCards = p.cards;
       pub.myObjective = p.objective ? objectiveText(p.objective, this.colorsById || {}, this.M) : null;
+      pub.pacts = this.pactsView(me);
+      pub.proposals = (this.proposals || []).filter(pr => pr.to === me || pr.from === me);
+      pub.infamy = this.infamy && this.infamy[me] >= this.turnNo ? this.infamy[me] : null;
+      pub.allyEvents = (this.allyEvents || []).filter(ev => !ev.secret || ev.a === me || ev.b === me).slice(-6);
+      pub.allyObjectives = {};
+      for (const k of this.alliesOf(me, 'secret')) pub.allyObjectives[k] = objectiveText(this.players[k].objective, this.colorsById || {}, this.M);
     }
     if (this.phase === 'over') pub.objectives = this.players.map(p => objectiveText(p.objective, this.colorsById, this.M));
     return pub;
@@ -1112,4 +1256,4 @@ function trisValue(cards) {
   return 0;
 }
 
-module.exports = { Game, SHOP, AIR_RANGE, NAVAL_RANGE, COLORS, FACTIONS, getMap, MAP_LIST, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };
+module.exports = { Game, PACTS, SHOP, AIR_RANGE, NAVAL_RANGE, COLORS, FACTIONS, getMap, MAP_LIST, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };
