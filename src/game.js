@@ -106,6 +106,8 @@ const DEFAULT_SETTINGS = {
   map: 'eldoria',
   teamTurns: true,       // in squadra i compagni giocano il turno contemporaneamente
   peace: '3-3',          // Pace di Eldoria: 'minGiocatori-giri' oppure 'off'
+  startArmies: 'abbondanti', // classico | abbondanti (+50%) | massicce (x2)
+  income: true,          // tributo d'oro a ogni giro
   shop: true,            // bottega con truppe speciali comprate con l'oro
   betSeconds: 30,        // finestra di scommesse prima di ogni nuova battaglia
   events: true,          // eventi straordinari (5% a ogni turno)
@@ -239,8 +241,9 @@ class Game {
     if (s.placement && ['turni', 'simultaneo'].includes(s.placement)) this.settings.placement = s.placement;
     if (s.map && MAP_LIST.some(m => m.id === s.map)) { this.settings.map = s.map; this.rebind(); }
     if (s.turnSeconds !== undefined) { this.settings.turnSeconds = Math.max(0, Math.min(600, Number(s.turnSeconds) || 0)); this.settings.timerTouched = true; }
-    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns', 'shop', 'events']) if (s[k] !== undefined) this.settings[k] = !!s[k];
+    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns', 'shop', 'events', 'income']) if (s[k] !== undefined) this.settings[k] = !!s[k];
     if (s.peace !== undefined && ['2-2', '3-3', '4-5', 'off'].includes(s.peace)) this.settings.peace = s.peace;
+    if (s.startArmies && ['classico', 'abbondanti', 'massicce'].includes(s.startArmies)) this.settings.startArmies = s.startArmies;
     if (s.betSeconds !== undefined && [0, 10, 20, 30].includes(Number(s.betSeconds))) this.settings.betSeconds = Number(s.betSeconds);
     if (s.simReinforce !== undefined) { this.settings.simReinforce = !!s.simReinforce; this.settings.simTouched = true; }
     if (s.teams !== undefined) {
@@ -271,7 +274,8 @@ class Game {
     this.armies = new Array(this.M.N).fill(0);
     const order = shuffle([...Array(this.M.N).keys()], this.rnd);
     order.forEach((t, i) => { this.owner[t] = i % n; this.armies[t] = 1; });
-    const start = initialArmies(n, this.M.N);
+    const mult = { classico: 1, abbondanti: 1.5, massicce: 2 }[this.settings.startArmies] || 1;
+    const start = Math.round(initialArmies(n, this.M.N) * mult);
     this.pending = this.players.map((_, i) => start - this.owner.filter(o => o === i).length);
     const deck = [...Array(this.M.N).keys()].map(t => ({ t, s: SYMBOLS[t % 3] }));
     deck.push({ t: -1, s: 'jolly' }, { t: -1, s: 'jolly' });
@@ -384,7 +388,7 @@ class Game {
     if (this.owner[t] !== i) return this.err('Puoi schierare solo nei tuoi territori.');
     if (this.settings.placement === 'turni') {
       if (i !== this.current) return this.err('Aspetta il tuo turno di schieramento.');
-      const cap = Math.min(3, this.pendingAtRoundStart);
+      const cap = Math.min(this.setupStep(), this.pendingAtRoundStart);
       if (this.placedThisRound + n > cap) n = cap - this.placedThisRound;
       if (n <= 0) return this.err('Hai già piazzato le armate di questo giro.');
       this.armies[t] += n; this.pending[i] -= n; this.placedThisRound += n;
@@ -425,7 +429,7 @@ class Game {
   }
   autoSetup(i) {
     if (this.settings.placement === 'turni') {
-      const cap = Math.min(3, this.pendingAtRoundStart) - this.placedThisRound;
+      const cap = Math.min(this.setupStep(), this.pendingAtRoundStart) - this.placedThisRound;
       for (const [t, k] of Object.entries(this.distribute(i, cap))) { this.armies[t] += k; this.pending[i] -= k; }
       this.nextSetupTurn();
     } else {
@@ -445,8 +449,27 @@ class Game {
   }
 
   // ------------- giri e turni -------------
+  // armate per turno nello schieramento a turni: 3 nel Risiko classico, di più con truppe abbondanti
+  setupStep() { return { classico: 3, abbondanti: 5, massicce: 6 }[this.settings.startArmies] || 3; }
+  // Tributo: a ogni giro un po' d'oro a tutti, di più a chi ha continenti; chi è povero riceve l'aiuto del re
+  payIncome() {
+    const pay = {};
+    this.players.forEach((p, i) => {
+      if (!p.alive) return;
+      let g = 0, conts = 0, help = 0;
+      if (this.settings.income !== false) {
+        conts = this.M.MAP.continents.filter(c => c.territories.every(t => this.owner[t] === i)).length;
+        g = 10 + Math.floor(this.terrCount(i) / 6) + conts * 5;
+        if ((p.gold || 0) < 40) help = 15;
+      } else if ((p.gold ?? 100) < 10) help = 10;
+      if (!g && !help) return;
+      p.gold = (p.gold || 0) + g + help;
+      pay[i] = { g, help, conts };
+    });
+    this.lastIncome = { at: Date.now(), turn: this.turnNo, pay };
+  }
   startRound() {
-    this.players.forEach(p => { if ((p.gold ?? 100) < 10) p.gold = (p.gold || 0) + 10; });
+    this.payIncome();
     this.allianceRound();
     if (this.phase === 'over') return;
     this.eventRound();
@@ -793,7 +816,8 @@ class Game {
       const foes = [...this.M.ADJ[t]].filter(u => !this.ally(this.owner[u], i));
       const threat = foes.reduce((s, u) => s + this.armies[u], 0);
       const weak = foes.length ? Math.min(...foes.map(u => this.armies[u])) : 99;
-      return threat * 0.6 + (weak <= 2 ? 3 : 0) - (this.armies[t] + (out[t] || 0)) * 0.9;
+      const cur = this.armies[t] + (out[t] || 0);
+      return Math.min(threat, 14) * 0.6 + (weak <= 2 ? 3 : 0) - cur * 0.9 - Math.max(0, cur - 8) * 0.6;
     };
     for (let k = 0; k < n; k++) {
       let best = front[0], bs = -1e9;
@@ -806,7 +830,7 @@ class Game {
     const i = this.idx(id);
     let n = 0, apply;
     if (this.phase === 'setup' && this.settings.placement === 'simultaneo' && !this.setupReady[i]) { n = this.pending[i]; apply = (t, k) => { this.armies[t] += k; this.pending[i] -= k; }; }
-    else if (this.phase === 'setup' && this.settings.placement === 'turni' && this.current === i) { n = Math.min(3, this.pendingAtRoundStart) - this.placedThisRound; apply = (t, k) => { this.armies[t] += k; this.pending[i] -= k; this.placedThisRound += k; }; }
+    else if (this.phase === 'setup' && this.settings.placement === 'turni' && this.current === i) { n = Math.min(this.setupStep(), this.pendingAtRoundStart) - this.placedThisRound; apply = (t, k) => { this.armies[t] += k; this.pending[i] -= k; this.placedThisRound += k; }; }
     else if (this.phase === 'muster' && this.muster[i] && !this.muster[i].ready) { n = this.muster[i].pending; apply = (t, k) => { this.armies[t] += k; this.muster[i].pending -= k; }; }
     else if (this.phase === 'turn' && this.tp[i] && this.tp[i].phase === 'reinforce') { n = this.tp[i].reinforce; apply = (t, k) => { this.armies[t] += k; this.tp[i].reinforce -= k; }; }
     else return this.err('Non hai armate da schierare ora.');
@@ -1453,8 +1477,8 @@ class Game {
       owner: this.owner, armies: this.armies,
       lastAttack: this.lastAttack, lastMove: this.lastMove, lastDragon: this.lastDragon, conquests: this.conquests || [],
       battles: this.battles || [], timeLeft: this.timeLeft(), golems: this.golems || {},
-      lastAir: this.lastAir, lastThief: this.lastThief, lastSpecial: this.lastSpecial, lastAutoPlace: this.lastAutoPlace,
-      setupCap: this.phase === 'setup' && this.settings.placement === 'turni' ? Math.min(3, this.pendingAtRoundStart) - this.placedThisRound : null,
+      lastAir: this.lastAir, lastIncome: this.lastIncome, lastThief: this.lastThief, lastSpecial: this.lastSpecial, lastAutoPlace: this.lastAutoPlace,
+      setupCap: this.phase === 'setup' && this.settings.placement === 'turni' ? Math.min(this.setupStep(), this.pendingAtRoundStart) - this.placedThisRound : null,
       winner: this.winner ?? null, winnerTeam: this.winnerTeam ?? null,
       targets: territoryTargets(Math.max(2, this.players.length), this.M.N),
       nextTrade: this.settings.escalating && this.owner ? this.nextTradeValue() : null,

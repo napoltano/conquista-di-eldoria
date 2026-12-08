@@ -42,6 +42,16 @@ Dal menu 🤝 si propone un patto a un altro giocatore (anche ai bot, che decido
 - Quando un patto pubblico viene stretto o reso pubblico suona la **tromba** e si srotola una **pergamena** per tutti; i firmatari vedono le loro condizioni (bonus e penalità). I patti segreti li vedono solo i due alleati.
 - **Pace di Eldoria** 🕊️: se restano almeno 3 giocatori e sono tutti alleati tra loro da almeno 3 giri, la partita finisce e vincono tutti insieme. L'host può cambiarla nella lobby (2 giocatori/2 giri, 4 giocatori/5 giri, oppure disattivata).
 
+### Truppe iniziali e tributo d'oro 💰
+- **Truppe iniziali** (scelta nella lobby): *Abbondanti* (+50%, predefinite), *Massicce* (doppie) o *Classiche* come nel Risiko. Nello schieramento a turni si piazzano 5 armate per turno (6 con le massicce, 3 con le classiche).
+- **Tributo**: a ogni giro tutti ricevono +10 oro, +1 ogni 6 territori e +5 per ogni continente. Chi scende sotto i 40 oro riceve anche l'**aiuto del re** (+15), così nessuno resta a secco.
+
+### Suoni ed effetti 💥
+Esplosioni vere (palla di fuoco, fumo e detriti) per ogni armata persa in battaglia, per le bombe dei grifoni, il drago e le eruzioni; scoppio grande con tremore della mappa quando un territorio cade; monete per il tributo; battito del cuore quando ti attaccano e ti restano 3 territori o meno.
+
+### Rientro in partita
+Riaprendo l'app non si rientra più da soli: la home mostra **▶️ Riprendi la partita** (con ✕ per dimenticarla). Si rientra in automatico solo ricaricando la pagina durante la partita, se cade la connessione o aprendo il link o la notifica della stanza.
+
 ### Ricchezze dei giocatori e Carta Ladro 🦹
 - In alto, sotto la barra del turno, c'è una striscia con **tutti i giocatori**: simbolo, 💰 oro, 🏰 territori, ⚔️ armate, 🃏 carte e truppe speciali. Chi sta giocando è illuminato.
 - Tocca un giocatore per vedere la sua scheda: continenti, proprietà, territori più forti (tocca per andarci sulla mappa).

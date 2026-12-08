@@ -96,6 +96,17 @@ const Audio = (() => {
     cannon(n = 2) { const t = ctx.currentTime; for (let k = 0; k < n; k++) { const tt = t + k * 0.35; const o = tone(110, tt, 0.6, 'sine', 0.55); o.frequency.exponentialRampToValueAtTime(35, tt + 0.5); const f = noise(tt, 0.4, 600, 0.45, 0.5); f.type = 'lowpass'; } },
     wings() { const t = ctx.currentTime; for (let k = 0; k < 7; k++) { const f = noise(t + k * 0.13, 0.1, 700, 0.22, 1.2); f.frequency.exponentialRampToValueAtTime(300, t + k * 0.13 + 0.1); } const w = noise(t + 0.5, 0.8, 500, 0.18, 0.6); w.frequency.exponentialRampToValueAtTime(3000, t + 1.2); },
     bomb(n = 1) { const t = ctx.currentTime; for (let k = 0; k < Math.max(1, n); k++) { const tt = t + k * 0.28; const o = tone(1400, tt, 0.45, 'sine', 0.06); o.frequency.exponentialRampToValueAtTime(250, tt + 0.42); const b = tone(80, tt + 0.42, 0.5, 'sine', 0.5); b.frequency.exponentialRampToValueAtTime(30, tt + 0.9); noise(tt + 0.42, 0.45, 900, 0.4, 0.4); } },
+    explosion(size = 1) {
+      const t = ctx.currentTime, s = Math.min(2, Math.max(0.5, size));
+      const b = tone(95, t, 0.9 * s, 'sine', 0.7); b.frequency.exponentialRampToValueAtTime(28, t + 0.8 * s);
+      const sub = tone(55, t, 1.1 * s, 'triangle', 0.4); sub.frequency.exponentialRampToValueAtTime(22, t + s);
+      const n1 = noise(t, 0.35, 1800, 0.55, 0.4); n1.type = 'lowpass'; n1.frequency.exponentialRampToValueAtTime(200, t + 0.35);
+      const tail = noise(t + 0.05, 1.4 * s, 500, 0.32, 0.3); tail.type = 'lowpass'; tail.frequency.exponentialRampToValueAtTime(90, t + 1.4 * s);
+      for (let k = 0; k < 6 * s; k++) noise(t + 0.15 + Math.random() * 0.7 * s, 0.03, 2500 + Math.random() * 3000, 0.12, 4);
+    },
+    blasts(n = 3) { for (let k = 0; k < Math.min(5, n); k++) setTimeout(() => sfx.explosion(0.6 + Math.random() * 0.3), k * 170 + Math.random() * 80); },
+    coins(n = 5) { const t = ctx.currentTime; for (let k = 0; k < Math.min(10, n); k++) { const tt = t + k * 0.07; tone(midi(88 + (k % 3) * 2), tt, 0.12, 'square', 0.03); tone(midi(95), tt + 0.02, 0.18, 'sine', 0.04); } },
+    heartbeat() { const t = ctx.currentTime; [0, 0.22, 0.9, 1.12].forEach((d, k) => { const o = tone(k % 2 ? 50 : 60, t + d, 0.16, 'sine', k % 2 ? 0.35 : 0.5); o.frequency.exponentialRampToValueAtTime(35, t + d + 0.15); }); },
     crash() { const t = ctx.currentTime; const o = tone(600, t, 0.8, 'sawtooth', 0.06); o.frequency.exponentialRampToValueAtTime(60, t + 0.8); noise(t + 0.75, 0.4, 300, 0.4, 0.5); },
     roar() { const t = ctx.currentTime; const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(), lfo = ctx.createOscillator(), lg = ctx.createGain();
       o.type = 'sawtooth'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(70, t + 1.3); lfo.frequency.value = 18; lg.gain.value = 0.5; lfo.connect(lg); lg.connect(g.gain);
@@ -166,7 +177,7 @@ const Audio = (() => {
 $('#name').value = store.get('eld_name') || '';
 const urlCode = new URLSearchParams(location.search).get('r');
 if (urlCode) $('#joincode').value = urlCode.toUpperCase();
-function saveSession(r) { store.set('eld_sess', { code: r.code, playerId: r.playerId, token: r.token }); history.replaceState(null, '', '?r=' + r.code); }
+function saveSession(r) { inRoom = true; store.set('eld_sess', { code: r.code, playerId: r.playerId, token: r.token }); history.replaceState(null, '', '?r=' + r.code); }
 function getName() { const n = $('#name').value.trim(); if (!n) { $('#homeErr').textContent = 'Scrivi il tuo nome.'; return null; } store.set('eld_name', n); if (PROFILE && PROFILE.name !== n) openProfile(); return n; }
 $('#btnCreate').onclick = () => { const name = getName(); if (!name) return; socket.emit('create', { name }, r => r.ok ? saveSession(r) : ($('#homeErr').textContent = r.error)); };
 $('#btnJoin').onclick = () => {
@@ -177,10 +188,28 @@ $('#btnJoin').onclick = () => {
   if (sess && sess.code === code) Object.assign(payload, { playerId: sess.playerId, token: sess.token });
   socket.emit('join', payload, r => r.ok ? saveSession(r) : ($('#homeErr').textContent = r.error));
 };
+// Rientro in partita: automatico solo se eri già dentro (ricaricamento/connessione persa)
+// o se apri un link/notifica di quella stanza. Altrimenti la home mostra "Riprendi".
+let inRoom = false;
+function showResume() {
+  const sess = store.get('eld_sess'), box = $('#resumeBox');
+  if (!box) return;
+  if (!sess || inRoom) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  $('#resumeCode').textContent = sess.code;
+}
+function resumeGame() {
+  const sess = store.get('eld_sess'); if (!sess) return;
+  socket.emit('join', sess, r => { if (!r.ok) { store.set('eld_sess', null); showResume(); $('#homeErr').textContent = 'Quella partita non esiste più.'; } else { inRoom = true; history.replaceState(null, '', '?r=' + sess.code); } });
+}
+$('#btnResume').onclick = resumeGame;
+$('#btnForget').onclick = () => { store.set('eld_sess', null); history.replaceState(null, '', location.pathname); showResume(); };
 socket.on('connect', () => {
   openProfile();
   const sess = store.get('eld_sess');
-  if (sess && (!urlCode || urlCode.toUpperCase() === sess.code)) socket.emit('join', sess, r => { if (!r.ok) store.set('eld_sess', null); });
+  const urlNow = new URLSearchParams(location.search).get('r');
+  if (sess && (inRoom || (urlNow && urlNow.toUpperCase() === sess.code))) resumeGame();
+  else showResume();
   socket.emit('visible', document.visibilityState === 'visible');
 });
 document.addEventListener('visibilitychange', () => socket.emit('visible', document.visibilityState === 'visible'));
@@ -645,7 +674,7 @@ function render() {
   if (S.phase === 'lobby') return renderLobby();
   if (loadedMap !== (S.mapId || 'eldoria')) { ensureMap(S.mapId); if (!$('#game').classList.contains('on')) show('game'); return; }
   if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); focusMap(); maybeFirstTutorial(); }
-  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderStrip(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); allianceUpdate(); drawEventZone(); eventFx(); thiefFx(); renderPause(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
+  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderStrip(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); allianceUpdate(); drawEventZone(); eventFx(); thiefFx(); incomeFx(); dangerFx(); renderPause(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
 }
 function hideOverlays() { $('#over').classList.remove('on'); $('#defend').classList.remove('on'); }
 
@@ -674,9 +703,9 @@ function renderLobby() {
   $('#lfacs').innerHTML = Object.entries(FACTIONS).map(([id, f]) => `<button class="fac ${me()?.faction === id ? 'sel' : ''}" data-f="${id}"><b>${f.icon} ${esc(f.name)}</b><span>${esc(f.desc)}</span></button>`).join('');
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => act('faction', { faction: b.dataset.f }));
   $('#sMode').value = st.mode; $('#sPlace').value = st.placement; $('#sTimer').value = String(st.turnSeconds); $('#sTeams').value = String(st.teams);
-  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions; $('#sSim').checked = !!st.simReinforce; $('#sShop').checked = st.shop !== false; $('#sEvents').checked = st.events !== false; $('#sBet').value = String(st.betSeconds ?? 30); $('#sPeace').value = st.peace || '3-3'; $('#sTeamTurns').checked = st.teamTurns !== false; $('#lteamturns').style.display = st.teams ? '' : 'none';
+  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions; $('#sSim').checked = !!st.simReinforce; $('#sShop').checked = st.shop !== false; $('#sEvents').checked = st.events !== false; $('#sIncome').checked = st.income !== false; $('#sStart').value = st.startArmies || 'abbondanti'; $('#sBet').value = String(st.betSeconds ?? 30); $('#sPeace').value = st.peace || '3-3'; $('#sTeamTurns').checked = st.teamTurns !== false; $('#lteamturns').style.display = st.teams ? '' : 'none';
   $('#sMode').disabled = !host || !!st.teams;
-  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac', '#sSim', '#sTeamTurns', '#sShop', '#sBet', '#sEvents', '#sPeace'].forEach(s => $(s).disabled = !host);
+  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac', '#sSim', '#sTeamTurns', '#sShop', '#sBet', '#sEvents', '#sPeace', '#sIncome', '#sStart'].forEach(s => $(s).disabled = !host);
   $('#btnStart').style.display = host ? '' : 'none'; $('#btnBot').style.display = host && S.players.length < 12 ? '' : 'none';
   $('#btnStart').disabled = S.players.length < 2;
   $('#lwait').textContent = host
@@ -692,6 +721,8 @@ $('#sDef').onchange = e => act('settings', { settings: { defenderDice: e.target.
 $('#sEsc').onchange = e => act('settings', { settings: { escalating: e.target.checked } });
 $('#sLong').onchange = e => act('settings', { settings: { longFortify: e.target.checked } });
 $('#sFac').onchange = e => act('settings', { settings: { factions: e.target.checked } });
+$('#sIncome').onchange = e => act('settings', { settings: { income: e.target.checked } });
+$('#sStart').onchange = e => act('settings', { settings: { startArmies: e.target.value } });
 $('#sEvents').onchange = e => act('settings', { settings: { events: e.target.checked } });
 $('#sShop').onchange = e => act('settings', { settings: { shop: e.target.checked } });
 $('#sPeace').onchange = e => act('settings', { settings: { peace: e.target.value } });
@@ -1171,6 +1202,29 @@ addEventListener('pointerdown', () => Narrator.unlock(), { once: true });
 function pushNarration(msg, prio) { newsQueue.push({ msg: '🎙️ ' + msg, prio }); if (newsQueue.length > 4) newsQueue.splice(0, newsQueue.length - 4); if (!newsShowing) showNextNews(); }
 
 // ---------- animazioni ----------
+function explode(t, size = 1, dx = 0, dy = 0) {
+  if (!MAP || !MAP.territories[t]) return;
+  const T = MAP.territories[t], x = T.x + dx, y = T.y + dy, R = 34 * size;
+  const g = svgEl('g', { 'pointer-events': 'none' });
+  const flash = svgEl('circle', { cx: x, cy: y, r: R * 0.3, fill: '#fff6c8' });
+  const fire = svgEl('circle', { cx: x, cy: y, r: R * 0.2, fill: '#ff9a2e' });
+  const smoke = svgEl('circle', { cx: x, cy: y, r: R * 0.5, fill: '#3a3a3a', opacity: 0 });
+  g.append(smoke, fire, flash);
+  flash.animate([{ r: R * 0.3, opacity: 1 }, { r: R * 1.1, opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
+  fire.animate([{ r: R * 0.2, opacity: 1, fill: '#ffd34d' }, { r: R * 0.9, opacity: .9, fill: '#ff6a00', offset: .35 }, { r: R, opacity: 0, fill: '#7a1d00' }], { duration: 700, easing: 'ease-out', fill: 'forwards' });
+  smoke.animate([{ r: R * 0.5, opacity: 0 }, { r: R * 0.9, opacity: .55, offset: .3 }, { r: R * 1.5, opacity: 0, transform: `translateY(${-R}px)` }], { duration: 1500, easing: 'ease-out', fill: 'forwards' }).onfinish = () => g.remove();
+  for (let k = 0; k < 8 * size; k++) {
+    const a = Math.random() * Math.PI * 2, d = R * (0.8 + Math.random());
+    const c = svgEl('circle', { cx: x, cy: y, r: 2 + Math.random() * 2, fill: Math.random() < .5 ? '#ffb347' : '#5a4a3a' });
+    g.append(c);
+    c.animate([{ transform: 'translate(0,0)', opacity: 1 }, { transform: `translate(${Math.cos(a) * d}px,${Math.sin(a) * d + 10}px)`, opacity: 0 }], { duration: 600 + Math.random() * 400, easing: 'cubic-bezier(.2,.8,.4,1)', fill: 'forwards' });
+  }
+  ($('#fx') || $('#map')).appendChild(g);
+}
+function explosions(t, n, delay = 0) {
+  n = Math.min(5, n);
+  for (let k = 0; k < n; k++) setTimeout(() => explode(t, 0.55 + Math.random() * 0.35, (Math.random() - .5) * 40, (Math.random() - .5) * 30), delay + k * 170);
+}
 function shake(px = 7, ms = 450) { $('#mapwrap').animate([{ transform: 'translate(0,0)' }, { transform: `translate(${-px}px,${px / 2}px)` }, { transform: `translate(${px}px,${-px / 2}px)` }, { transform: `translate(${-px / 2}px,${px / 3}px)` }, { transform: 'translate(0,0)' }], { duration: ms }); }
 function sparks(t, color = '#ffe066', n = 10) {
   const T = MAP.territories[t];
@@ -1293,11 +1347,15 @@ const FX = {
       setTimeout(() => {
         Audio.play('clash', Math.min(6, 2 + a.nRolls));
         sparks(a.to); if (a.lostA) sparks(a.from, '#ff8a80', 6);
+        if (a.lostD) { explosions(a.to, a.lostD); Audio.play('blasts', a.lostD); }
+        if (a.lostA) explosions(a.from, a.lostA, 200);
+        if ((a.defender === S.me || a.attacker === S.me) && a.lostA + a.lostD >= 3) vib([40, 30, 60]);
         if (a.lostA + a.lostD >= 6) shake(8, 500);
       }, 600);
       setTimeout(() => {
         if (a.conquered) {
-          flood(a.to, col); confetti(a.to, [col, '#ffe066', '#fff']); Audio.play('win');
+          explode(a.to, 1.5); Audio.play('explosion', 1.4); shake(6, 400);
+          setTimeout(() => { flood(a.to, col); confetti(a.to, [col, '#ffe066', '#fff']); Audio.play('win'); }, 350);
           Narrator.say(fill(pickL(a.lostA + a.lostD >= 8 ? NARR.conquerBig : NARR.conquer), v), { prio: 2 });
         } else {
           Audio.play(a.lostA > a.lostD ? 'lose' : 'hit');
@@ -1311,10 +1369,11 @@ const FX = {
     const v = { a: S.players[a.by].name, t: tname(a.to) };
     Audio.play('wings'); airRaid(a);
     setTimeout(() => Audio.play('bomb', a.kills), 500);
+    setTimeout(() => { if (a.kills) { explosions(a.to, a.kills); Audio.play('blasts', a.kills); } }, 920);
     if (a.shot) setTimeout(() => Audio.play('crash'), 1100);
     if (a.kills < 3) Narrator.say(fill(pickL(a.shot ? NARR.airShot : NARR.air), v), { prio: 1 });
   },
-  dragon(d) { Audio.play('roar'); dragonFire(d.to); setTimeout(() => Audio.play('dragon'), 500); },
+  dragon(d) { Audio.play('roar'); dragonFire(d.to); setTimeout(() => Audio.play('dragon'), 500); setTimeout(() => { explode(d.to, 1.3); Audio.play('explosion', 1.2); shake(7, 450); }, 1000); },
   special(sp) { const v = { a: S.players[sp.by].name, t: tname(sp.to) }; Audio.play(sp.kind === 'mago' ? 'magic' : 'stone'); Narrator.say(fill(pickL(NARR[sp.kind]), v), { prio: 0, voice: sp.by !== S.me }); },
   myTurn() { Narrator.say(pickL(NARR.myTurn), { prio: 2, banner: false }); },
   eliminated(name) { Audio.play('gong'); eliminationFx(name); },
@@ -1463,7 +1522,8 @@ function eventFx() {
   const k = S.lastEventStrike;
   if (k && k.at !== seenEv.strike) {
     if (seenEv.strike && fresh(k.at)) {
-      for (const [t, v] of Object.entries(k.losses)) if (!t.startsWith('g')) { floatText(+t, '−' + v, '#ff8a80'); burst(+t, '#ff5252'); }
+      let nb = 0; for (const [t, v] of Object.entries(k.losses)) if (!t.startsWith('g')) { floatText(+t, '−' + v, '#ff8a80'); burst(+t, '#ff5252'); if (['eruzione', 'drago'].includes(k.kind) && nb++ < 6) setTimeout(() => explode(+t, 1), nb * 140); }
+      if (['eruzione', 'drago'].includes(k.kind)) Audio.play('blasts', 4);
       for (const t of Object.keys(k.losses)) if (t.startsWith('g') && +t.slice(1) === S.me) toast('🐙 Il Kraken ha affondato uno dei tuoi galeoni!', 3500);
       if (S.event && S.lastEventNote && S.lastEventNote.kind !== 'start') { Audio.play((EVENTDEF[k.kind] || {}).sound || 'eruption'); Narrator.say(fill(pickL(NARR.eventStrike), { e: S.event.name, n: S.event.roundsLeft }), { prio: 1 }); }
     }
@@ -1771,7 +1831,7 @@ function renderDrawer() {
   on('oEnd', () => { if (confirm('Terminare la partita adesso? Vince chi controlla più territori (a parità, più armate).')) { act('endGame'); $('#drawer').classList.remove('on'); } });
   on('oInstall', install);
   on('oTut', openTutorial);
-  on('oHome', () => { location.href = location.pathname; });
+  on('oHome', () => { inRoom = false; location.href = location.pathname; });
   const sfx = B.querySelector('#oSfx'); if (sfx) sfx.onchange = () => { prefs.sfx = sfx.checked; store.set('eld_prefs', prefs); };
   const ov = B.querySelector('#oVoice'); if (ov) ov.onchange = () => { prefs.voice = ov.checked; store.set('eld_prefs', prefs); if (ov.checked) Narrator.say('Il narratore è con voi, comandanti!', { banner: false, prio: 3 }); else try { speechSynthesis.cancel(); } catch {} };
   const oc = B.querySelector('#oCam'); if (oc) oc.onchange = () => { prefs.autoCam = oc.checked; store.set('eld_prefs', prefs); };
@@ -1908,7 +1968,7 @@ function renderStrip() {
   const el = $('#pstrip'); if (!el) return;
   if (!S.owner || S.phase === 'lobby') { el.innerHTML = ''; return; }
   const act0 = S.phase === 'turn' ? (S.active || []) : [S.current];
-  const order = S.players.map((p, i) => i).filter(i => !S.players[i].left || S.players[i].alive);
+  const order = S.players.map((p, i) => i).filter(i => !S.players[i].left || S.players[i].alive).sort((a, b) => (b === S.me) - (a === S.me));
   const html = order.map(i => {
     const p = S.players[i], on = act0.includes(i) && S.phase === 'turn';
     const pr = propsOf(p, i).slice(0, 3).map(([ic, n]) => `${ic}${n > 1 ? n : ''}`).join('');
@@ -1967,4 +2027,27 @@ function thiefFx() {
     const chip = document.querySelector(`[data-pc="${x.victim}"]`); if (chip) { chip.classList.remove('robbed'); void chip.offsetWidth; chip.classList.add('robbed'); }
   }
   seenThief = x.at || 1;
+}
+
+/* ---------- tributo d'oro e pericolo ---------- */
+let seenIncome = 0;
+function incomeFx() {
+  const x = S.lastIncome; if (!x || x.at === seenIncome) return;
+  const fresh = Date.now() - (x.at - (S.serverNow - S._recv)) < 8000;
+  if (seenIncome && fresh) {
+    const mine = x.pay && x.pay[S.me];
+    if (mine) {
+      const tot = mine.g + mine.help;
+      Audio.play('coins', Math.ceil(tot / 5));
+      toast(`💰 Tributo del giro: +${tot} oro${mine.conts ? ` (di cui +${mine.conts * 5} dai continenti)` : ''}${mine.help ? ' · 👑 aiuto del re +' + mine.help : ''}`, 3500);
+    }
+    for (const k of Object.keys(x.pay || {})) { const c = document.querySelector(`[data-pc="${k}"]`); if (c) { c.classList.remove('paid'); void c.offsetWidth; c.classList.add('paid'); } }
+  }
+  seenIncome = x.at || 1;
+}
+let dangerAt = 0;
+function dangerFx() {
+  const m = me(); if (!m || !m.alive || S.phase !== 'turn') return;
+  const hit = (S.battles || []).some(b => b.defender === S.me);
+  if (hit && m.territories <= 3 && Date.now() - dangerAt > 6000) { dangerAt = Date.now(); Audio.play('heartbeat'); vib([60, 120, 60]); }
 }

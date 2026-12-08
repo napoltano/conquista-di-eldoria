@@ -271,3 +271,7 @@ th{color:var(--muted);font-weight:600}
 #news{top:calc(env(safe-area-inset-top) + 112px)}
 #dice{top:calc(env(safe-area-inset-top) + 114px)}
 #info{top:calc(env(safe-area-inset-top) + 110px)}
+
+.resume{display:flex;gap:6px}.resume #btnResume{flex:1}.resume #btnForget{flex:0 0 auto;padding:0 14px}
+
+.pchip.paid{animation:paid 1s ease}@keyframes paid{30%{box-shadow:0 0 0 2px #ffd54f,0 0 18px #ffd54f}}

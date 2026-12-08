@@ -23,6 +23,7 @@
     <div class="logo"><small>LA GUERRA DEI REGNI</small>Conquista<br>di Eldoria</div>
     <div class="muted" style="text-align:center">Strategia e conquista da 2 a 12 giocatori, ognuno dal proprio dispositivo.</div>
     <label>Il tuo nome<input id="name" maxlength="18" placeholder="es. Aragorn" autocomplete="nickname"></label>
+    <div id="resumeBox" class="resume" style="display:none"><button class="primary" id="btnResume">▶️ Riprendi la partita <b id="resumeCode"></b></button><button class="ghost" id="btnForget" title="Dimentica questa partita">✕</button></div>
     <button class="primary" id="btnCreate">⚔️ Crea una nuova partita</button>
     <div class="muted" style="text-align:center">oppure entra con il codice</div>
     <div class="row"><input id="joincode" maxlength="4" placeholder="CODICE" style="text-transform:uppercase;letter-spacing:4px;text-align:center"><button id="btnJoin">Entra</button></div>
@@ -52,6 +53,8 @@
     <label class="check"><input type="checkbox" id="sDef"><span>Il difensore sceglie i dadi<small>Come al tavolo: 15 secondi per scegliere, poi tira il massimo</small></span></label>
     <label class="check"><input type="checkbox" id="sEsc"><span>Carte a valore crescente<small>4, 6, 8, 10, 12, 15, poi +5 a ogni tris giocato</small></span></label>
     <label class="check"><input type="checkbox" id="sLong"><span>Spostamento lungo<small>Muovi tra territori tuoi collegati, anche lontani</small></span></label>
+    <label>Truppe iniziali<select id="sStart"><option value="abbondanti">Abbondanti (+50%)</option><option value="massicce">Massicce (doppie)</option><option value="classico">Classiche (Risiko)</option></select></label>
+    <label class="check"><input type="checkbox" id="sIncome"><span>Tributo d'oro a ogni giro 💰<small>+10 oro, +1 ogni 6 territori, +5 per continente. Sotto i 40 oro arriva l'aiuto del re (+15)</small></span></label>
     <label class="check"><input type="checkbox" id="sEvents"><span>Eventi straordinari 🌪️<small>5% a ogni turno: Kraken, eruzioni, maremoti, peste o un drago selvaggio. Durano 3 giri e si combattono con i dadi</small></span></label>
     <label class="check"><input type="checkbox" id="sShop"><span>Bottega e truppe speciali 🏪<small>Con l'oro delle scommesse si comprano grifoni (attacchi aerei), galeoni, draghi, golem e maghi</small></span></label>
     <label>🕊️ Pace di Eldoria (vittoria condivisa tra alleati)<select id="sPeace"><option value="3-3">Almeno 3 giocatori, alleati da 3 giri</option><option value="2-2">Almeno 2 giocatori, alleati da 2 giri</option><option value="4-5">Almeno 4 giocatori, alleati da 5 giri</option><option value="off">Disattivata</option></select></label>
