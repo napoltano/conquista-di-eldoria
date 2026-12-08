@@ -7,10 +7,11 @@ const http = require('http');
 const { Server } = require('socket.io');
 const webpush = require('web-push');
 const compression = require('compression');
-const { Game, MAP, FACTIONS, SHOP, AIR_RANGE, NAVAL_RANGE } = require('./src/game');
+const { Game, FACTIONS, SHOP, AIR_RANGE, NAVAL_RANGE, getMap, MAP_LIST } = require('./src/game');
 const { botAction } = require('./src/bot');
 const { applyAction } = require('./src/actions');
 const store = require('./src/storage');
+const profiles = require('./src/profiles');
 
 const PORT = process.env.PORT || 3000;
 const AUTOPILOT_MS = 30000; // dopo 30 s offline durante il proprio turno gioca il bot
@@ -18,7 +19,10 @@ const AUTOPILOT_MS = 30000; // dopo 30 s offline durante il proprio turno gioca 
 const app = express();
 app.use(compression());
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders: (res, p) => { if (p.endsWith('sw.js') || p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
-app.get('/map.json', (_req, res) => res.json(MAP));
+app.get('/maps.json', (_req, res) => res.json(MAP_LIST));
+app.get('/cosmetics.json', (_req, res) => res.json(profiles.COSMETICS));
+app.get('/maps/:id.json', (req, res) => res.json(getMap(req.params.id).MAP));
+app.get('/map.json', (_req, res) => res.json(getMap('eldoria').MAP));
 app.get('/factions.json', (_req, res) => res.json(FACTIONS));
 app.get('/shop.json', (_req, res) => res.json({ items: SHOP, air: AIR_RANGE, naval: NAVAL_RANGE }));
 app.get('/health', (_req, res) => res.send('ok'));
@@ -41,7 +45,7 @@ const newId = () => crypto.randomBytes(6).toString('hex');
 // ---------- persistenza ----------
 function serializeRoom(r) {
   const g = Object.assign({}, r.game); delete g.rnd;
-  return { hostId: r.hostId, tokens: r.tokens, chat: r.chat.slice(-100), subs: r.subs, lastActive: r.lastActive, game: g };
+  return { hostId: r.hostId, tokens: r.tokens, chat: r.chat.slice(-100), subs: r.subs, lastActive: r.lastActive, rewarded: !!r.rewarded, game: g };
 }
 const saveTimers = new Map();
 function scheduleSave(code) {
@@ -52,9 +56,9 @@ function scheduleSave(code) {
   }, 2000));
 }
 function restoreRoom(code, r) {
-  const g = Object.assign(new Game(), r.game); g.rnd = Math.random;
+  const g = Object.assign(new Game(), r.game); g.rnd = Math.random; g.rebind();
   g.players.forEach(p => { p.connected = !!p.bot; });
-  return { code, game: g, hostId: r.hostId, tokens: r.tokens || {}, chat: r.chat || [], subs: r.subs || {}, visible: {}, lastActive: r.lastActive || Date.now(), nextBotAt: 0 };
+  return { code, game: g, hostId: r.hostId, tokens: r.tokens || {}, chat: r.chat || [], subs: r.subs || {}, visible: {}, lastActive: r.lastActive || Date.now(), nextBotAt: 0, rewarded: !!r.rewarded };
 }
 
 // ---------- notifiche push ----------
@@ -103,7 +107,7 @@ function pushIfNeeded(room) {
     const k = p.id + ':' + w.key;
     if (room.notified[k]) continue;
     room.notified[k] = Date.now();
-    if (w.why === 'defend') notify(room, p.id, `⚔️ ${g.players[w.bt.attacker].name} sta attaccando ${MAP.territories[w.bt.to].name}!`);
+    if (w.why === 'defend') notify(room, p.id, `⚔️ ${g.players[w.bt.attacker].name} sta attaccando ${g.M.MAP.territories[w.bt.to].name}!`);
     else if (w.why === 'setupAll') notify(room, p.id, 'La partita è iniziata: schiera le tue armate!');
     else if (w.why === 'setup') notify(room, p.id, 'Tocca a te schierare le armate.');
     else if (w.why === 'muster') notify(room, p.id, `Giro ${g.turnNo}: schiera i tuoi rinforzi!`);
@@ -119,7 +123,7 @@ function pushIfNeeded(room) {
     if (Date.now() - (room.notified[lk] || 0) < 60000) continue;
     room.notified[lk] = Date.now();
     const by = g.players[list[list.length - 1].by].name;
-    notify(room, p.id, list.length === 1 ? `🏴 ${by} ti ha conquistato ${MAP.territories[list[0].t].name}!` : `🏴 Hai perso ${list.length} territori (ultimo: ${MAP.territories[list[list.length - 1].t].name}, preso da ${by}).`);
+    notify(room, p.id, list.length === 1 ? `🏴 ${by} ti ha conquistato ${g.M.MAP.territories[list[0].t].name}!` : `🏴 Hai perso ${list.length} territori (ultimo: ${g.M.MAP.territories[list[list.length - 1].t].name}, preso da ${by}).`);
   }
   // pulizia
   const keys = Object.keys(room.notified); if (keys.length > 400) room.notified = {};
@@ -138,6 +142,25 @@ async function broadcast(code) {
   }
   pushIfNeeded(room);
   scheduleSave(code);
+  if (room.game.phase === 'over' && !room.rewarded) giveRewards(room);
+}
+
+async function giveRewards(room) {
+  room.rewarded = true;
+  const g = room.game;
+  for (const [i, p] of g.players.entries()) {
+    if (!p.profileId || p.bot) continue;
+    const prof = await profiles.load(p.profileId); if (!prof) continue;
+    const won = g.winnerTeam ? p.team === g.winnerTeam : g.winner === i;
+    const crowns = await profiles.reward(prof, { won, gold: p.gold, eliminated: p.kills });
+    for (const s of await io.in(room.code).fetchSockets()) if (s.data.playerId === p.id) s.emit('reward', { crowns, profile: profiles.pub(prof) });
+  }
+  scheduleSave(room.code);
+}
+async function attachLook(room, playerId, profileId) {
+  const p = room.game.p(playerId); if (!p || !profileId) return;
+  const prof = await profiles.load(profileId);
+  p.profileId = profileId; p.look = profiles.validEquip(prof);
 }
 
 function refreshConnected(room) {
@@ -163,6 +186,24 @@ io.on('connection', socket => {
     socket.emit('chatHistory', room.chat.filter(m => !m.to || m.to === playerId || m.from === playerId).slice(-80));
   }
 
+  socket.on('profile', async (d = {}, cb) => {
+    try {
+      const r = await profiles.open(d);
+      socket.data.profileId = r.profile.id;
+      reply(cb, { ok: true, profile: profiles.pub(r.profile), secret: r.secret || null });
+    } catch (e) { console.error(e); reply(cb, { ok: false, error: 'Profilo non disponibile.' }); }
+  });
+  socket.on('cosmetic', async ({ op, cat, key } = {}, cb) => {
+    const prof = socket.data.profileId && await profiles.load(socket.data.profileId);
+    if (!prof) return reply(cb, { ok: false, error: 'Profilo non trovato.' });
+    const r = op === 'buy' ? await profiles.buy(prof, cat, key) : await profiles.equip(prof, cat, key);
+    if (r.ok) {
+      const room = rooms.get(socket.data.code);
+      if (room) { await attachLook(room, socket.data.playerId, prof.id); room.game.bump(); broadcast(room.code); }
+    }
+    reply(cb, { ...r, profile: profiles.pub(prof) });
+  });
+
   socket.on('create', ({ name } = {}, cb) => {
     const code = newCode();
     const game = new Game();
@@ -172,7 +213,7 @@ io.on('connection', socket => {
     rooms.set(code, { code, game, hostId: playerId, tokens: { [playerId]: token }, chat: [], subs: {}, visible: {}, lastActive: Date.now(), nextBotAt: 0 });
     attach(code, playerId);
     reply(cb, { ok: true, code, playerId, token });
-    broadcast(code);
+    attachLook(rooms.get(code), playerId, socket.data.profileId).finally(() => broadcast(code));
   });
 
   socket.on('join', ({ code, name, playerId, token } = {}, cb) => {
@@ -182,7 +223,7 @@ io.on('connection', socket => {
     if (playerId && token && room.tokens[playerId] === token && room.game.players.some(p => p.id === playerId)) {
       attach(code, playerId);
       reply(cb, { ok: true, code, playerId, token, rejoined: true });
-      return broadcast(code);
+      return attachLook(room, playerId, socket.data.profileId).finally(() => broadcast(code));
     }
     if (room.game.phase !== 'lobby') return reply(cb, { ok: false, error: 'La partita è già iniziata.' });
     const id = newId(), tok = newId();
@@ -191,7 +232,7 @@ io.on('connection', socket => {
     room.tokens[id] = tok;
     attach(code, id);
     reply(cb, { ok: true, code, playerId: id, token: tok });
-    broadcast(code);
+    attachLook(room, id, socket.data.profileId).finally(() => broadcast(code));
   });
 
   socket.on('action', (a = {}, cb) => {
@@ -226,9 +267,9 @@ io.on('connection', socket => {
           if (!isHost || g.phase !== 'over') { r = { ok: false, error: 'Non disponibile.' }; break; }
           {
             const ng = new Game({ settings: g.settings });
-            g.players.filter(p => !p.left || p.bot).forEach(p => { ng.addPlayer(p.id, p.name, p.bot); Object.assign(ng.p(p.id), { color: p.color, faction: p.faction || ng.p(p.id).faction, team: p.team }); });
+            g.players.filter(p => !p.left || p.bot).forEach(p => { ng.addPlayer(p.id, p.name, p.bot); Object.assign(ng.p(p.id), { color: p.color, faction: p.faction || ng.p(p.id).faction, team: p.team, look: p.look, profileId: p.profileId }); });
             ng.autoTeams();
-            room.game = ng; refreshConnected(room); r = { ok: true };
+            room.game = ng; room.rewarded = false; refreshConnected(room); r = { ok: true };
           }
           break;
         case 'pushSub':
@@ -273,7 +314,7 @@ io.on('connection', socket => {
     const now = Date.now(); if (now - lastCursor < 120) return; lastCursor = now;
     const i = room.game.idx(socket.data.playerId);
     if (!room.game.isActive(i)) return;
-    const num = v => (Number.isInteger(v) && v >= 0 && v < MAP.territories.length ? v : null);
+    const num = v => (Number.isInteger(v) && v >= 0 && v < room.game.M.N ? v : null);
     socket.to(room.code).volatile.emit('cursor', { i, src: num(c.src), tgt: num(c.tgt), mode: String(c.mode || '').slice(0, 12) });
   });
 

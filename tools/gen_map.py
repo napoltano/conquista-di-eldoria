@@ -1,5 +1,5 @@
-"""Genera la mappa fantasy di Eldoria (territori, confini, adiacenze) in src/map.json.
-Eseguire una volta: python3 tools/gen_map.py
+"""Genera una mappa (territori, confini, adiacenze) in src/maps/<id>.json.
+Uso: python3 tools/gen_map.py [eldoria|arcipelago|valle]
 """
 import json, math
 import numpy as np
@@ -11,46 +11,13 @@ import shapely
 
 W, H, C = 1600, 1000, 5          # canvas e dimensione cella raster
 GW, GH = W // C, H // C
-rng = np.random.default_rng(7)
-
-# ---- continenti: parti (isole/terraferma) fatte di cerchi, con n territori ----
-CONTINENTS = [
-  dict(id="gelidia", name="Gelidia, Terre del Gelo", color="#9fc3d9", parts=[
-    dict(n=9, circles=[(560,120,80),(680,105,90),(800,125,95),(930,110,90),(1050,130,80),(640,170,60),(900,175,70)])]),
-  dict(id="sylvaren", name="Sylvaren, Foresta Elfica", color="#7fb069", parts=[
-    dict(n=8, circles=[(300,330,120),(230,430,100),(380,440,95),(330,250,85),(420,330,70)])]),
-  dict(id="valdoria", name="Regno di Valdoria", color="#e0c068", parts=[
-    dict(n=12, circles=[(760,430,130),(860,500,130),(700,540,100),(830,360,100),(950,420,85),(780,600,90)])]),
-  dict(id="khazdur", name="Khazdur, Montagne dei Nani", color="#b39b8e", parts=[
-    dict(n=9, circles=[(1250,330,115),(1340,270,90),(1180,400,85),(1330,400,80),(1200,250,70)])]),
-  dict(id="morvath", name="Morvath, Terre Oscure", color="#9a82b8", parts=[
-    dict(n=9, circles=[(1300,720,115),(1220,780,90),(1390,650,85),(1400,780,85),(1240,680,70)])]),
-  dict(id="sharrak", name="Sharrak, Deserto Dorato", color="#e8a465", parts=[
-    dict(n=9, circles=[(800,830,110),(700,860,85),(900,860,95),(840,760,70),(980,820,60)])]),
-  dict(id="smeraldo", name="Arcipelago di Smeraldo", color="#5fb3a1", parts=[
-    dict(n=2, circles=[(250,740,70),(320,720,45)]),
-    dict(n=1, circles=[(420,800,48)]),
-    dict(n=2, circles=[(200,880,55),(280,900,50)]),
-    dict(n=1, circles=[(400,920,42)]),
-    dict(n=1, circles=[(110,780,40)]),
-    dict(n=1, circles=[(520,900,40)])]),
-  dict(id="pyrrhos", name="Pyrrhos, Isole di Fuoco", color="#d9746a", parts=[
-    dict(n=3, circles=[(1420,110,70),(1490,150,55)]),
-    dict(n=2, circles=[(1540,300,50),(1520,360,35)]),
-    dict(n=2, circles=[(1330,90,45),(1250,80,35)]),
-    dict(n=1, circles=[(1560,460,38)])]),
-]
-
-NAMES = {
- "gelidia": ["Brinavalle","Cima Algida","Fiordo Nero","Vetta di Ymir","Lago Cristallo","Steppa Bianca","Porto Boreale","Ghiacciaio Muto","Rocca Inverna"],
- "sylvaren": ["Bosco Lunare","Radura d'Argento","Valle dei Salici","Querciantica","Sorgente Elfica","Selva Smeraldina","Torre di Lirien","Colli Fatati"],
- "valdoria": ["Altamura","Campi d'Oro","Ponte Regio","Castelfiume","Borgo Leone","Pianure di Aster","Corona Bianca","Vallalta","Marca Orientale","Rocca Grifone","Colle dei Re","Porto Valdo"],
- "khazdur": ["Forgia Profonda","Picco di Durin","Miniere di Ferro","Sala dei Martelli","Gola Tonante","Cresta di Pietra","Passo del Drago","Bastione Grigio","Vena d'Argento"],
- "morvath": ["Palude Nera","Torre del Negromante","Bosco Cinereo","Valle delle Ombre","Rovine di Morth","Fossa Cremisi","Lande Spettrali","Cittadella Scura","Guado dei Corvi"],
- "sharrak": ["Oasi di Zahir","Dune Cantanti","Città di Ottone","Canyon Rosso","Sabbie Erranti","Tempio del Sole","Pozzo dei Djinn","Mar di Sale","Porta del Deserto"],
- "smeraldo": ["Isola Corallo","Baia Turchese","Isola delle Sirene","Atollo Perlato","Scoglio del Kraken","Isola Lanterna","Rifugio Pirata","Isola Medusa"],
- "pyrrhos": ["Monte Ardente","Caldera Nera","Isola Fenice","Lago di Lava","Cenere Alta","Scogli di Brace","Isola Salamandra","Faro Vulcanico"],
-}
+import sys, os
+sys.path.insert(0, os.path.dirname(__file__))
+from map_configs import MAPS
+CFG = MAPS[sys.argv[1] if len(sys.argv) > 1 else "eldoria"]
+rng = np.random.default_rng(CFG["seed"])
+CONTINENTS = CFG["continents"]
+NAMES = CFG["names"]
 
 # rumore liscio per coste naturali
 def _n(sig):
@@ -99,10 +66,10 @@ for t in range(len(territories)):
         keep = 1 + int(np.argmax(sizes))
         label[(lab > 0) & (lab != keep)] = -1
 
-# separa continenti diversi che si toccano (canale di mare)
 cont_of = np.array([CONTINENTS.index(next(c for c in CONTINENTS if c["id"] == t["continent"])) for t in territories])
 cmap = np.where(label >= 0, cont_of[np.clip(label, 0, None)], -1)
-for ci in range(len(CONTINENTS)):
+# separa continenti diversi che si toccano (canale di mare), salvo mappe a terra unica
+for ci in (range(len(CONTINENTS)) if CFG["separate"] else []):
     other = (cmap >= 0) & (cmap != ci)
     near = ndimage.binary_dilation(cmap == ci, iterations=3)
     label[near & other] = -1
@@ -267,10 +234,7 @@ def link(c1, c2, k=1):
         used.update([a, b])
         adj.add((min(a, b), max(a, b))); sea.append((a, b))
 
-for c1, c2, k in [("gelidia","sylvaren",1),("gelidia","valdoria",2),("gelidia","pyrrhos",1),("gelidia","khazdur",1),
-                  ("sylvaren","valdoria",2),("sylvaren","smeraldo",1),("valdoria","khazdur",2),
-                  ("valdoria","sharrak",2),("khazdur","morvath",1),("khazdur","pyrrhos",1),("morvath","sharrak",1),
-                  ("smeraldo","sharrak",1),("morvath","pyrrhos",1)]:
+for c1, c2, k in CFG["links"]:
     link(c1, c2, k)
 
 from shapely.ops import nearest_points
@@ -283,6 +247,18 @@ def sea_line(a, b):
     return dict(a=int(a), b=int(b), x1=round(p.x - dx / L * e), y1=round(p.y - dy / L * e),
                 x2=round(q.x + dx / L * e), y2=round(q.y + dy / L * e))
 
+# assicura che l'intera mappa sia collegata (aggiunge rotte dove serve)
+while True:
+    comps = components(list(range(len(territories))), adj)
+    if len(comps) == 1: break
+    comps.sort(key=len)
+    best = None
+    for other in comps[1:]:
+        c = closest(comps[0], other)
+        if best is None or c[0] < best[0]: best = c
+    _, a, b = best
+    adj.add((min(a, b), max(a, b))); sea.append((a, b))
+
 # bonus continente stile Risiko: dipende da dimensione e numero di territori di confine
 conts_out = []
 for cont in CONTINENTS:
@@ -294,9 +270,7 @@ for cont in CONTINENTS:
                           border=len(border), bonus=bonus))
 
 # --- decorazioni del terreno ---
-DECO = {"gelidia": ["peak", "pine"], "sylvaren": ["tree", "tree", "pine"], "valdoria": ["castle", "wheat", "tree"],
-        "khazdur": ["mountain", "mountain", "peak"], "morvath": ["deadtree", "spire", "deadtree"],
-        "sharrak": ["dune", "palm", "dune"], "smeraldo": ["palm", "palm"], "pyrrhos": ["volcano", "rock"]}
+DECO = CFG["deco"]
 deco_rng = np.random.default_rng(11)
 decos = []
 anchors = [(t["x"], t["y"]) for t in out_t]
@@ -327,11 +301,12 @@ for _ in range(400):
 for k, (x, y) in enumerate(sea_spots):
     decos.append(dict(k=["ship", "serpent", "ship", "whale", "serpent", "ship", "kraken"][k], x=round(x), y=round(y), s=1.0, sea=True))
 
-data = dict(width=W, height=H, decorations=decos, continents=conts_out, territories=out_t,
+data = dict(id=CFG["id"], name=CFG["name"], desc=CFG["desc"], players=CFG["players"], title=CFG["title"], width=W, height=H, decorations=decos, continents=conts_out, territories=out_t,
             adjacency=sorted([list(e) for e in adj]),
             seaLinks=[sea_line(a, b) for a, b in sea], coast=coast_paths)
 data["adjacency"] = [[int(a), int(b)] for a, b in data["adjacency"]]
-json.dump(data, open("src/map.json", "w"), ensure_ascii=False)
+os.makedirs("src/maps", exist_ok=True)
+json.dump(data, open(f"src/maps/{CFG['id']}.json", "w"), ensure_ascii=False)
 for c in conts_out:
     print(c["name"], len(c["territories"]), "terr, confini", c["border"], "bonus", c["bonus"])
 print("territori", len(out_t), "adiacenze", len(adj), "rotte", len(sea))

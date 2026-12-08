@@ -5,7 +5,7 @@ const { applyAction } = require('../src/actions');
 let seed = Number(process.argv[3] || 1);
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
 function play(n, settings) {
-  const g = new Game({ rnd, settings: Object.assign({ betSeconds: 0 }, settings) });
+  const g = new Game({ rnd, settings: Object.assign({ betSeconds: 0, map: process.argv[4] || 'eldoria' }, settings) });
   for (let k = 0; k < n; k++) g.addBot();
   g.players.forEach(p => { p.bot = false; }); // per testare anche la fase di difesa manuale
   const r0 = g.start(); if (!r0.ok) throw new Error(r0.error);

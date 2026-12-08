@@ -124,7 +124,7 @@ $('#name').value = store.get('eld_name') || '';
 const urlCode = new URLSearchParams(location.search).get('r');
 if (urlCode) $('#joincode').value = urlCode.toUpperCase();
 function saveSession(r) { store.set('eld_sess', { code: r.code, playerId: r.playerId, token: r.token }); history.replaceState(null, '', '?r=' + r.code); }
-function getName() { const n = $('#name').value.trim(); if (!n) { $('#homeErr').textContent = 'Scrivi il tuo nome.'; return null; } store.set('eld_name', n); return n; }
+function getName() { const n = $('#name').value.trim(); if (!n) { $('#homeErr').textContent = 'Scrivi il tuo nome.'; return null; } store.set('eld_name', n); if (PROFILE && PROFILE.name !== n) openProfile(); return n; }
 $('#btnCreate').onclick = () => { const name = getName(); if (!name) return; socket.emit('create', { name }, r => r.ok ? saveSession(r) : ($('#homeErr').textContent = r.error)); };
 $('#btnJoin').onclick = () => {
   const name = getName(); if (!name) return;
@@ -135,6 +135,7 @@ $('#btnJoin').onclick = () => {
   socket.emit('join', payload, r => r.ok ? saveSession(r) : ($('#homeErr').textContent = r.error));
 };
 socket.on('connect', () => {
+  openProfile();
   const sess = store.get('eld_sess');
   if (sess && (!urlCode || urlCode.toUpperCase() === sess.code)) socket.emit('join', sess, r => { if (!r.ok) store.set('eld_sess', null); });
   socket.emit('visible', document.visibilityState === 'visible');
@@ -177,8 +178,44 @@ const DECO_SVG = {
   kraken: '<g stroke="#d7ebf5" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"><path d="M-14 10Q-18 0-12-4Q-8-7-10-12M-4 10Q-6-2 0-6Q4-10 0-16M6 10Q8 0 14-2Q18-4 16-10M14 10Q20 6 22 0"/></g>',
 };
 let VB = { x: 0, y: 0, w: 1600, h: 1000 };
-async function loadMap() {
-  [MAP, FACTIONS] = await Promise.all([fetch('/map.json').then(r => r.json()), fetch('/factions.json').then(r => r.json()).catch(() => ({}))]);
+// ---------- personalizzazioni: forme delle armate, motivi degli stendardi ----------
+function shapePath(shape, cx, cy, r) {
+  const P = pts => 'M' + pts.map(([x, y]) => `${(cx + x).toFixed(1)},${(cy + y).toFixed(1)}`).join('L') + 'Z';
+  const poly = (n, R, rot = -Math.PI / 2, R2) => Array.from({ length: R2 ? n * 2 : n }, (_, k) => { const a = rot + k * Math.PI * 2 / (R2 ? n * 2 : n); const rr = R2 && k % 2 ? R2 : R; return [Math.cos(a) * rr, Math.sin(a) * rr]; });
+  switch (shape) {
+    case 'scudo': return `M${cx - r},${cy - r * .9}H${cx + r}V${cy}Q${cx + r},${cy + r * .8} ${cx},${cy + r * 1.2}Q${cx - r},${cy + r * .8} ${cx - r},${cy}Z`;
+    case 'rombo': return P([[0, -r * 1.25], [r * 1.15, 0], [0, r * 1.25], [-r * 1.15, 0]]);
+    case 'esagono': return P(poly(6, r * 1.12, 0));
+    case 'stella': return P(poly(5, r * 1.45, -Math.PI / 2, r * .78));
+    case 'torre': { const w = r, m = r * .38; return P([[-w, r], [-w, -r * .6], [-w, -r], [-w + m, -r], [-w + m, -r * .6], [-m / 2, -r * .6], [-m / 2, -r], [m / 2, -r], [m / 2, -r * .6], [w - m, -r * .6], [w - m, -r], [w, -r], [w, r]]); }
+    case 'corona': return P([[-r * 1.1, r * .85], [-r * 1.1, -r * .5], [-r * .55, 0], [0, -r], [r * .55, 0], [r * 1.1, -r * .5], [r * 1.1, r * .85]]);
+    default: return `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+  }
+}
+function patternDefs() {
+  const P = { righe: (c) => `<pattern id="pat-righe-${c}" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="12" fill="${c === 'l' ? '#fff' : '#000'}"/></pattern>`,
+    puntini: (c) => `<pattern id="pat-puntini-${c}" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="7" cy="7" r="2.6" fill="${c === 'l' ? '#fff' : '#000'}"/></pattern>`,
+    scacchi: (c) => `<pattern id="pat-scacchi-${c}" width="22" height="22" patternUnits="userSpaceOnUse"><rect width="11" height="11" fill="${c === 'l' ? '#fff' : '#000'}"/><rect x="11" y="11" width="11" height="11" fill="${c === 'l' ? '#fff' : '#000'}"/></pattern>`,
+    onde: (c) => `<pattern id="pat-onde-${c}" width="30" height="14" patternUnits="userSpaceOnUse"><path d="M0 7Q7.5 0 15 7T30 7" fill="none" stroke="${c === 'l' ? '#fff' : '#000'}" stroke-width="3"/></pattern>`,
+    rune: (c) => `<pattern id="pat-rune-${c}" width="44" height="40" patternUnits="userSpaceOnUse"><text x="4" y="16" font-size="14" fill="${c === 'l' ? '#fff' : '#000'}">ᚱ</text><text x="26" y="36" font-size="14" fill="${c === 'l' ? '#fff' : '#000'}">ᛟ</text></pattern>`,
+    stelle: (c) => `<pattern id="pat-stelle-${c}" width="40" height="40" patternUnits="userSpaceOnUse"><text x="6" y="16" font-size="12" fill="${c === 'l' ? '#fff' : '#000'}">✦</text><text x="24" y="34" font-size="9" fill="${c === 'l' ? '#fff' : '#000'}">✧</text></pattern>` };
+  return Object.values(P).map(f => f('l') + f('d')).join('');
+}
+const lookOf = i => (S && S.players[i] && S.players[i].look) || { shape: 'cerchio', pattern: 'nessuno', emblem: '' };
+const emb = p => p && p.look && p.look.emblem ? p.look.emblem + ' ' : '';
+
+let loadedMap = null, loadingMap = null;
+async function ensureMap(id) {
+  id = id || 'eldoria';
+  if (loadedMap === id) return;
+  if (loadingMap === id) return;
+  loadingMap = id;
+  await loadMap(id);
+  loadedMap = id; loadingMap = null;
+  if (S) { render(); focusMap(); }
+}
+async function loadMap(id = 'eldoria') {
+  [MAP, FACTIONS] = await Promise.all([fetch('/maps/' + id + '.json').then(r => r.json()), fetch('/factions.json').then(r => r.json()).catch(() => ({}))]);
   ADJ = MAP.territories.map(() => new Set());
   for (const [a, b] of MAP.adjacency) { ADJ[a].add(b); ADJ[b].add(a); }
   const cc = Object.fromEntries(MAP.continents.map(c => [c.id, c.color]));
@@ -187,13 +224,14 @@ async function loadMap() {
     <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M0 0V7" stroke="#000" stroke-opacity=".06" stroke-width="2"/></pattern>
     <radialGradient id="vign" cx="50%" cy="50%" r="70%"><stop offset="60%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity=".35"/></radialGradient>
     <filter id="sh" x="-5%" y="-5%" width="110%" height="110%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#06121f" flood-opacity=".55"/></filter>
+    ${patternDefs()}
     <clipPath id="land">${MAP.coast.map(c => `<path d="${c.d}"/>`).join('')}</clipPath>
     ${Object.entries(DECO_SVG).map(([k, v]) => `<symbol id="d-${k}" viewBox="-24 -20 48 40" overflow="visible">${v}</symbol>`).join('')}
   </defs>
   <rect x="-3000" y="-3000" width="7600" height="7000" fill="url(#waves)"/>
   <g opacity=".55" font-family="Cinzel,serif" fill="#e9dcb8" text-anchor="middle">
-    <text x="150" y="88" font-size="40" font-weight="800" letter-spacing="6">ELDORIA</text>
-    <text x="150" y="112" font-size="12" letter-spacing="4">MARE DELLE NEBBIE</text>
+    <text x="${(MAP.title?.[0] || 'ELDORIA').length > 9 ? 230 : 150}" y="88" font-size="40" font-weight="800" letter-spacing="6">${esc(MAP.title?.[0] || 'ELDORIA')}</text>
+    <text x="${(MAP.title?.[0] || 'ELDORIA').length > 9 ? 230 : 150}" y="112" font-size="12" letter-spacing="4">${esc(MAP.title?.[1] || '')}</text>
     <g transform="translate(78,610)"><circle r="34" fill="none" stroke="#e9dcb8" stroke-width="1.4"/><circle r="26" fill="none" stroke="#e9dcb8" stroke-width=".8" stroke-dasharray="2 3"/>
       <path d="M0-44 7-7 44 0 7 7 0 44-7 7-44 0-7-7Z" fill="#e9dcb8" fill-opacity=".35" stroke="#e9dcb8"/><path d="M0-44 7-7 0 0Z M44 0 7 7 0 0Z M0 44-7 7 0 0Z M-44 0-7-7 0 0Z" fill="#e9dcb8"/>
       <text y="-50" font-size="13" font-weight="800">N</text></g>
@@ -202,11 +240,12 @@ async function loadMap() {
   h += `<g transform="translate(0,6)" opacity=".35">${MAP.coast.map(c => `<path d="${c.d}" fill="#06121f" stroke="#06121f" stroke-width="14" stroke-linejoin="round"/>`).join('')}</g>`;
   h += `<g>${MAP.coast.map(c => `<path d="${c.d}" fill="${cc[c.continent]}" stroke="${cc[c.continent]}" stroke-width="12" stroke-opacity=".6" stroke-linejoin="round"/>`).join('')}</g>`;
   h += `<g id="sea">${MAP.seaLinks.map(l => `<line x1="${l.x1}" y1="${l.y1}" x2="${l.x2}" y2="${l.y2}" stroke="#f3ead7" stroke-width="2.6" stroke-dasharray="7 6" stroke-linecap="round" opacity=".8"/>`).join('')}</g>`;
-  h += `<g clip-path="url(#land)"><g id="terrs">${MAP.territories.map(t => `<path class="terr" id="t${t.id}" data-t="${t.id}" d="${t.d}" fill="${cc[t.continent]}"/>`).join('')}</g></g>`;
+  h += `<g clip-path="url(#land)"><g id="terrs">${MAP.territories.map(t => `<path class="terr" id="t${t.id}" data-t="${t.id}" d="${t.d}" fill="${cc[t.continent]}"/>`).join('')}</g>
+    <g id="pats" pointer-events="none" opacity=".26">${MAP.territories.map(t => `<path id="pt${t.id}" d="${t.d}" fill="none"/>`).join('')}</g></g>`;
   h += `<g opacity=".8">${MAP.decorations.filter(d => !d.sea).map(d => `<use href="#d-${d.k}" class="deco" x="${d.x - 24 * d.s * .8}" y="${d.y - 20 * d.s * .8}" width="${48 * d.s * .8}" height="${40 * d.s * .8}"/>`).join('')}</g>`;
   h += `<g id="names">${MAP.territories.map(t => `<text class="tname" x="${t.x}" y="${t.y + 25}">${esc(t.name)}</text>`).join('')}</g>`;
   h += `<g id="range" pointer-events="none"></g><g id="ghost" pointer-events="none"></g><g id="plan" pointer-events="none"></g><g id="golems" pointer-events="none"></g>`;
-  h += `<g id="badges">${MAP.territories.map(t => `<g class="badge" id="b${t.id}" data-t="${t.id}"><circle cx="${t.x}" cy="${t.y}" r="13" fill="#fff"/><text x="${t.x}" y="${t.y + 1}">0</text></g>`).join('')}</g>`;
+  h += `<g id="badges">${MAP.territories.map(t => `<g class="badge" id="b${t.id}" data-t="${t.id}"><path class="tok" d="${shapePath('cerchio', t.x, t.y, 13)}" fill="#fff"/><text x="${t.x}" y="${t.y + 1}">0</text></g>`).join('')}</g><g id="emblems" pointer-events="none"></g>`;
   h += `<g id="fx" pointer-events="none"></g>`;
   $('#map').innerHTML = h;
   if (S && S.owner) focusMap(); else fitMap();
@@ -550,9 +589,9 @@ function render() {
   if (!S) return;
   sendCursor();
   if (S.phase === 'lobby') return renderLobby();
-  if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); if (MAP) { focusMap(); maybeFirstTutorial(); } }
-  if (!MAP) return;
-  renderMap(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
+  if (loadedMap !== (S.mapId || 'eldoria')) { ensureMap(S.mapId); if (!$('#game').classList.contains('on')) show('game'); return; }
+  if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); focusMap(); maybeFirstTutorial(); }
+  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
 }
 function hideOverlays() { $('#over').classList.remove('on'); $('#defend').classList.remove('on'); }
 
@@ -566,13 +605,17 @@ function renderLobby() {
     const teamSel = st.teams ? (host || i === S.me
       ? `<select data-team="${esc(p.id)}">${Array.from({ length: st.teams }, (_, k) => `<option value="${k + 1}" ${p.team === k + 1 ? 'selected' : ''}>Sq. ${k + 1}</option>`).join('')}</select>`
       : `<span class="tag">Sq. ${p.team}</span>`) : '';
-    return `<div class="pitem"><span class="dot" style="background:${COLORS[p.color]}"></span><span class="nm">${esc(p.name)}${i === S.me ? ' <span class="muted">(tu)</span>' : ''}${p.id === S.hostId ? ' 👑' : ''}${f ? ` <span title="${esc(f.name)}">${f.icon}</span>` : ''}${p.connected || p.bot ? '' : ' <span class="muted">· offline</span>'}</span>${teamSel}${host && i !== S.me ? `<button class="ghost" style="padding:5px 9px" data-kick="${esc(p.id)}">✕</button>` : ''}</div>`;
+    return `<div class="pitem"><svg viewBox="-20 -20 40 40" width="26" height="26"><path d="${shapePath((p.look || {}).shape || 'cerchio', 0, 0, 13)}" fill="${COLORS[p.color]}" stroke="#fffc" stroke-width="1.6"/><text y="5" font-size="13" text-anchor="middle">${esc((p.look || {}).emblem || '')}</text></svg><span class="nm">${esc(p.name)}${i === S.me ? ' <span class="muted">(tu)</span>' : ''}${p.id === S.hostId ? ' 👑' : ''}${f ? ` <span title="${esc(f.name)}">${f.icon}</span>` : ''}${p.connected || p.bot ? '' : ' <span class="muted">· offline</span>'}</span>${teamSel}${host && i !== S.me ? `<button class="ghost" style="padding:5px 9px" data-kick="${esc(p.id)}">✕</button>` : ''}</div>`;
   }).join('');
   document.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => act('kick', { playerId: b.dataset.kick }));
   document.querySelectorAll('[data-team]').forEach(s => s.onchange = () => act('team', { playerId: s.dataset.team, team: +s.value }));
   const taken = new Set(S.players.map(p => p.color)), myc = me()?.color;
   $('#lcolors').innerHTML = Object.entries(COLORS).map(([id, hx]) => `<button data-c="${id}" class="${id === myc ? 'sel' : ''}" style="background:${hx}" ${taken.has(id) && id !== myc ? 'disabled' : ''} aria-label="${CNAMES[id]}"></button>`).join('');
-  document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => act('color', { color: b.dataset.c }));
+  document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { store.set('eld_color', b.dataset.c); act('color', { color: b.dataset.c }); });
+  const n = S.players.length;
+  $('#lmaps').innerHTML = MAPLIST.map(m => `<button class="mapcard ${st.map === m.id || (!st.map && m.id === 'eldoria') ? 'sel' : ''}" data-map="${m.id}" ${!host ? 'disabled' : ''}>
+      <div class="thumb">${mapThumb(m.id)}</div><b>${esc(m.name)}</b><span>${m.territories} territori · ${m.continents} regni · ${m.players[0]}-${m.players[1]} giocatori${n > m.players[1] ? ' ⚠️ troppi giocatori' : ''}</span><small>${esc(m.desc)}</small></button>`).join('');
+  document.querySelectorAll('[data-map]').forEach(b => b.onclick = () => act('settings', { settings: { map: b.dataset.map } }));
   $('#lfacbox').style.display = st.factions ? '' : 'none';
   $('#lfacs').innerHTML = Object.entries(FACTIONS).map(([id, f]) => `<button class="fac ${me()?.faction === id ? 'sel' : ''}" data-f="${id}"><b>${f.icon} ${esc(f.name)}</b><span>${esc(f.desc)}</span></button>`).join('');
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => act('faction', { faction: b.dataset.f }));
@@ -601,6 +644,7 @@ $('#sSim').onchange = e => act('settings', { settings: { simReinforce: e.target.
 $('#sTeamTurns').onchange = e => act('settings', { settings: { teamTurns: e.target.checked } });
 $('#btnStart').onclick = () => act('start');
 $('#btnBot').onclick = () => act('addBot');
+$('#btnArmLobby').onclick = openArmory;
 $('#btnLeave').onclick = async () => { await act('leaveLobby'); store.set('eld_sess', null); location.href = location.pathname; };
 $('#btnShare').onclick = async () => {
   const url = location.origin + location.pathname + '?r=' + S.code;
@@ -632,9 +676,14 @@ function renderMap() {
     el.classList.toggle('dim', (dim || !!special) && (myTurn() || S.phase === 'muster') && sel.src !== t.id && !highlight.has(t.id));
     el.classList.toggle('ally', !!S.settings.teams && o !== S.me && allyOf(o, S.me));
     const b = document.getElementById('b' + t.id);
-    const c = b.querySelector('circle'), tx = b.querySelector('text');
+    const c = b.querySelector('.tok'), tx = b.querySelector('text');
     const n = S.armies[t.id];
-    c.setAttribute('fill', col); c.setAttribute('r', n >= 100 ? 17 : n >= 10 ? 15 : 13);
+    const lk = lookOf(o), rr = n >= 100 ? 17 : n >= 10 ? 15 : 13, key = lk.shape + rr;
+    if (c.dataset.k !== key) { c.dataset.k = key; c.setAttribute('d', shapePath(lk.shape, t.x, t.y, rr)); }
+    c.setAttribute('fill', col);
+    const pt = document.getElementById('pt' + t.id);
+    const pf = lk.pattern && lk.pattern !== 'nessuno' ? `url(#pat-${lk.pattern}-${lum(col) > 0.6 ? 'd' : 'l'})` : 'none';
+    if (pt && pt.getAttribute('fill') !== pf) pt.setAttribute('fill', pf);
     c.setAttribute('stroke', textOn(col) === '#111' ? '#000b' : '#fffd');
     tx.setAttribute('fill', textOn(col));
     if (tx.textContent !== String(n)) { tx.textContent = n; flashTerr(t.id); }
@@ -642,6 +691,17 @@ function renderMap() {
 }
 
 function activeNames() { return (S.active || []).filter(k => S.tp[k] && S.tp[k].phase !== 'done').map(k => S.players[k]); }
+function renderEmblems() {
+  const g = $('#emblems'); if (!g || !S.owner) return;
+  let h = '';
+  S.players.forEach((p, i) => {
+    if (!p.alive || !p.look || !p.look.emblem) return;
+    let best = -1; S.owner.forEach((o, t) => { if (o === i && (best < 0 || S.armies[t] > S.armies[best])) best = t; });
+    if (best < 0) return; const T = MAP.territories[best];
+    h += `<text x="${T.x + 15}" y="${T.y - 13}" font-size="15" text-anchor="middle" style="paint-order:stroke" stroke="#0008" stroke-width="2">${esc(p.look.emblem)}</text>`;
+  });
+  if (g._h !== h) { g._h = h; g.innerHTML = h; }
+}
 function renderTop() {
   const act0 = activeNames();
   const cp = S.phase === 'turn' ? (act0[0] || S.players[S.current]) : S.players[S.current];
@@ -721,7 +781,7 @@ function battleHtml() {
   if (!bt) return '';
   const att = S.players[bt.attacker], def = S.players[bt.defender];
   const amDef = bt.defender === S.me;
-  let h = `<div class="battle ${amDef ? 'underattack' : ''}"><div>${amDef ? '🚨 <b>Sei sotto attacco!</b> ' : ''}<span class="dot" style="width:11px;height:11px;background:${COLORS[att.color]}"></span> <b>${esc(att.name)}</b> ${bt.naval ? 'sbarca su' : 'attacca'} <b>${esc(tname(bt.to))}</b> <span class="muted">(${S.armies[bt.from]} contro ${S.armies[bt.to]}, di ${esc(def.name)})</span></div>`;
+  let h = `<div class="battle ${amDef ? 'underattack' : ''}"><div>${amDef ? '🚨 <b>Sei sotto attacco!</b> ' : ''}<span class="dot" style="width:11px;height:11px;background:${COLORS[att.color]}"></span> <b>${esc(emb(att) + att.name)}</b> ${bt.naval ? 'sbarca su' : 'attacca'} <b>${esc(tname(bt.to))}</b> <span class="muted">(${S.armies[bt.from]} contro ${S.armies[bt.to]}, di ${esc(def.name)})</span></div>`;
   if (bt.stage === 'roll') return h + `<div>🎲 ${esc(att.name)} sta per lanciare i dadi…</div></div>`;
   h += `<div class="bar"><i data-bar="${bt.closesAt}" data-len="${bt.closesAt - bt.at}"></i></div>`;
   if (amDef && bt.needDef && bt.defDice === null) {
@@ -887,10 +947,12 @@ function renderOver() {
     <div class="muted" style="text-align:center">${won ? 'Gloria eterna a te!' : 'Sarà per la prossima battaglia.'} Obiettivi svelati:</div>
     <table>${S.players.map((p, i) => `<tr><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td><b>${esc(p.name)}</b>${S.settings.teams ? ` <span class="tag">Sq. ${p.team}</span>` : ''}<br><span class="muted">${esc(S.objectives?.[i] || '')}</span></td><td>${p.territories}</td></tr>`).join('')}</table>
     ${(() => { const o = S.players.slice().sort((a, b) => (b.gold || 0) - (a.gold || 0))[0]; return o && o.gold > 100 ? `<div class="box" style="text-align:center">🔮 Miglior oracolo: <b>${esc(o.name)}</b> con ${o.gold} oro</div>` : ''; })()}
-    <div class="btns">${isHost() ? '<button class="primary" id="rematch">⚔️ Rivincita</button>' : ''}<button id="seeMap">Guarda la mappa</button></div>`;
+    <div class="muted" style="text-align:center">👑 Le corone guadagnate arrivano nel tuo profilo: spendile in Armeria.</div>
+    <div class="btns"><button id="overArm">🛡️ Armeria</button>${isHost() ? '<button class="primary" id="rematch">⚔️ Rivincita</button>' : ''}<button id="seeMap">Guarda la mappa</button></div>`;
   o.classList.add('on'); o.dataset.shown = S.version;
   Audio.play(won ? 'fanfare' : 'lose');
   $('#seeMap').onclick = () => o.classList.remove('on');
+  $('#overArm').onclick = openArmory;
   const rm = $('#rematch'); if (rm) rm.onclick = () => act('rematch');
 }
 
@@ -971,6 +1033,72 @@ function runFx() {
   const d = S.lastDragon;
   if (d && d.at !== seen.dragon) { if (seen.dragon !== 0 && fresh(d.at)) { dragonFx(d.to, d.kill); Audio.play('dragon'); } seen.dragon = d.at; }
   if (!seen.init) { seen.init = true; seen.attack = seen.attack || 1; seen.move = seen.move || 1; seen.dragon = seen.dragon || 1; }
+}
+
+/* =========================================================================
+   PROFILO, CORONE E ARMERIA
+   ========================================================================= */
+let PROFILE = null, COSM = null, armTab = 'shape';
+fetch('/cosmetics.json').then(r => r.json()).then(d => { COSM = d; }).catch(() => {});
+function openProfile() {
+  const saved = store.get('eld_profile') || {};
+  socket.emit('profile', { id: saved.id, secret: saved.secret, name: store.get('eld_name') || '' }, r => {
+    if (!r || !r.ok) return;
+    PROFILE = r.profile;
+    if (r.secret) store.set('eld_profile', { id: r.profile.id, secret: r.secret });
+    renderProfileCard(); if ($('#armory').classList.contains('on')) renderArmory();
+  });
+}
+function renderProfileCard() {
+  const el = $('#profcard'); if (!el || !PROFILE) return;
+  const e = PROFILE.equip;
+  el.innerHTML = `<div class="row" style="align-items:center;gap:10px"><svg viewBox="-20 -20 40 40" width="40" height="40"><path d="${shapePath(e.shape, 0, 0, 13)}" fill="${COLORS[store.get('eld_color') || 'rosso'] || '#d7263d'}" stroke="#fffd" stroke-width="1.6"/><text y="5" font-size="14" text-anchor="middle">${esc(e.emblem)}</text></svg>
+    <div style="flex:1"><b>👑 ${PROFILE.crowns} corone</b><div class="muted">${PROFILE.stats.games} partite · ${PROFILE.stats.wins} vittorie</div></div><button id="btnArm">🛡️ Armeria</button></div>`;
+  $('#btnArm').onclick = openArmory;
+}
+function openArmory() { renderArmory(); $('#armory').classList.add('on'); }
+function cosmeticPreview(cat, key) {
+  const col = (S && me() && COLORS[me().color]) || COLORS[store.get('eld_color') || 'rosso'] || '#d7263d';
+  if (cat === 'emblem') return `<div style="font-size:30px;line-height:44px">${esc(key)}</div>`;
+  if (cat === 'shape') return `<svg viewBox="-22 -22 44 44" width="44" height="44"><path d="${shapePath(key, 0, 0, 14)}" fill="${col}" stroke="#fffd" stroke-width="1.6"/><text y="5" font-size="13" font-weight="700" fill="${textOn(col)}" text-anchor="middle">7</text></svg>`;
+  return `<svg viewBox="0 0 60 44" width="60" height="44"><defs>${patternDefs()}</defs><rect width="60" height="44" rx="8" fill="${col}"/>${key !== 'nessuno' ? `<rect width="60" height="44" rx="8" fill="url(#pat-${key}-${lum(col) > 0.6 ? 'd' : 'l'})" opacity=".35"/>` : ''}</svg>`;
+}
+function renderArmory() {
+  if (!COSM || !PROFILE) { $('#armbox').innerHTML = '<div class="muted">Caricamento…</div>'; return; }
+  const cats = { shape: '🛡️ Forme', pattern: '🚩 Stendardi', emblem: '✨ Emblemi' };
+  const items = COSM[armTab];
+  $('#armbox').innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h2>🛡️ Armeria</h2><button class="ghost" id="armX" style="padding:6px 12px">✕</button></div>
+    <div class="muted">Hai <b style="color:var(--gold)">👑 ${PROFILE.crowns} corone</b>. Le guadagni a fine partita: 20 per aver giocato, +60 se vinci, +1 ogni 10 oro rimasto, +10 per ogni avversario eliminato.</div>
+    <div class="seg">${Object.entries(cats).map(([k, v]) => `<button data-at="${k}" class="${armTab === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+    <div class="armgrid">${Object.entries(items).map(([k, it]) => {
+      const owned = PROFILE.owned.includes(armTab + ':' + k), eq = PROFILE.equip[armTab] === k;
+      return `<button class="armitem ${eq ? 'eq' : ''}" data-ak="${esc(k)}" ${!owned && PROFILE.crowns < it.price ? 'disabled' : ''}>${cosmeticPreview(armTab, k)}<b>${esc(it.name)}</b><span>${eq ? '✅ In uso' : owned ? 'Usa' : `👑 ${it.price}`}</span></button>`;
+    }).join('')}</div>
+    <div class="muted">Le personalizzazioni si vedono da tutti in partita: forma delle armate, motivo sui tuoi territori ed emblema sulla tua roccaforte.</div>`;
+  $('#armX').onclick = () => $('#armory').classList.remove('on');
+  $('#armbox').querySelectorAll('[data-at]').forEach(b => b.onclick = () => { armTab = b.dataset.at; renderArmory(); });
+  $('#armbox').querySelectorAll('[data-ak]').forEach(b => b.onclick = () => {
+    const key = b.dataset.ak, owned = PROFILE.owned.includes(armTab + ':' + key);
+    socket.emit('cosmetic', { op: owned ? 'equip' : 'buy', cat: armTab, key }, r => {
+      if (r && r.profile) PROFILE = r.profile;
+      if (r && !r.ok) toast(r.error); else if (!owned) { Audio.play('fanfare'); toast('Sbloccato! 🎉'); }
+      renderArmory(); renderProfileCard();
+    });
+  });
+}
+socket.on('reward', r => { PROFILE = r.profile; renderProfileCard(); setTimeout(() => toast(`👑 +${r.crowns} corone! Spendile in Armeria.`, 5000), 1500); });
+
+/* ---------- scelta della mappa ---------- */
+let MAPLIST = [], mapThumbs = {};
+fetch('/maps.json').then(r => r.json()).then(d => { MAPLIST = d; if (S && S.phase === 'lobby') renderLobby(); }).catch(() => {});
+function mapThumb(id) {
+  if (mapThumbs[id] && mapThumbs[id] !== 'loading') return mapThumbs[id];
+  if (!mapThumbs[id]) { mapThumbs[id] = 'loading'; fetch('/maps/' + id + '.json').then(r => r.json()).then(m => {
+    const cc = Object.fromEntries(m.continents.map(c => [c.id, c.color]));
+    mapThumbs[id] = `<svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid meet"><rect width="1600" height="1000" fill="#25496c"/>${m.coast.map(c => `<path d="${c.d}" fill="${cc[c.continent]}" stroke="${cc[c.continent]}" stroke-width="14"/>`).join('')}${m.seaLinks.map(l => `<line x1="${l.x1}" y1="${l.y1}" x2="${l.x2}" y2="${l.y2}" stroke="#fff" stroke-width="6" stroke-dasharray="14 12" opacity=".7"/>`).join('')}</svg>`;
+    if (S && S.phase === 'lobby') renderLobby();
+  }).catch(() => {}); }
+  return '<div class="muted">…</div>';
 }
 
 /* =========================================================================
@@ -1137,7 +1265,7 @@ function renderDrawer() {
   } else if (tab === 'players') {
     h = `<table><tr><th></th><th>Giocatore</th><th>Terr.</th><th>Armate</th><th>🃏</th><th>💰</th></tr>${S.players.map((p, i) => {
       const f = S.settings.factions && FACTIONS[p.faction];
-      return `<tr style="${p.alive ? '' : 'opacity:.4'}"><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td>${i === S.current ? '▶ ' : ''}${esc(p.name)}${i === S.me ? ' (tu)' : ''}${f ? ' ' + f.icon : ''}${S.settings.teams ? ` <span class="tag">Sq.${p.team}</span>` : ''}${p.alive ? '' : ' ☠'}${p.left ? ' 🏳' : ''}${p.autopilot && !p.bot ? ' 🤖' : ''}${p.connected || p.bot ? '' : ' 📴'}</td><td>${p.territories}</td><td>${p.armies}</td><td>${p.cards}</td><td>${p.gold ?? ''}</td></tr>`;
+      return `<tr style="${p.alive ? '' : 'opacity:.4'}"><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td>${i === S.current ? '▶ ' : ''}${esc(emb(p))}${esc(p.name)}${i === S.me ? ' (tu)' : ''}${f ? ' ' + f.icon : ''}${S.settings.teams ? ` <span class="tag">Sq.${p.team}</span>` : ''}${p.alive ? '' : ' ☠'}${p.left ? ' 🏳' : ''}${p.autopilot && !p.bot ? ' 🤖' : ''}${p.connected || p.bot ? '' : ' 📴'}</td><td>${p.territories}</td><td>${p.armies}</td><td>${p.cards}</td><td>${p.gold ?? ''}</td></tr>`;
     }).join('')}</table><div class="muted">💰 = oro delle scommesse: si punta sulle battaglie degli altri mentre si aspetta.</div>`;
   } else if (tab === 'log') {
     const nw = (S.news || []).slice().reverse();
@@ -1221,7 +1349,7 @@ async function enablePush() {
    TUTORIAL
    ========================================================================= */
 const TUT = [
-  ['🏰', 'Benvenuto a Eldoria', 'Otto regni, 72 territori, fino a 12 condottieri. Ognuno gioca dal proprio telefono. Il tuo colore è il cerchio con il numero: indica quante armate hai in ogni territorio.'],
+  ['🏰', 'Benvenuto a Eldoria', 'Tre mappe da scegliere, fino a 12 condottieri. Ognuno gioca dal proprio telefono. Il tuo colore è il cerchio con il numero: indica quante armate hai in ogni territorio.'],
   ['🎯', 'Il tuo obiettivo', 'All\'inizio ricevi un obiettivo segreto (conquistare territori o regni, oppure distruggere un avversario). Lo trovi nel menu ☰. Chi lo completa per primo vince.'],
   ['🛡️', 'Rinforzi', 'A inizio turno ricevi 1 armata ogni 3 territori, più un bonus per ogni regno che possiedi tutto. Tocca i tuoi territori per schierarle. Con 3 carte giuste fai un tris e ottieni armate extra.'],
   ['🎲', 'Attacco', 'Tocca un tuo territorio con almeno 2 armate e poi un nemico confinante (anche via mare, linee tratteggiate). Gli altri hanno qualche secondo per scommettere, poi tocchi il grande pulsante (o scuoti il telefono) per lanciare i dadi. Si confrontano dal più alto e il pareggio va al difensore.'],
@@ -1280,4 +1408,4 @@ socket.on('state', st => {
 });
 socket.on('disconnect', () => toast('Connessione persa, riconnessione…', 4000));
 
-loadMap().then(() => S && render());
+// la mappa si carica quando arriva lo stato (ogni partita può avere la sua)

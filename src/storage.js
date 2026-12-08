@@ -40,10 +40,10 @@ function writeFile() {
 const fileStore = {
   kind: 'file ' + DATA_FILE,
   async loadAll() { fileCache = readFile(); fileCache.rooms ||= {}; fileCache.meta ||= {}; return fileCache.rooms; },
-  async save(code, obj) { fileCache.rooms[code] = obj; writeFile(); },
+  async save(code, obj) { if (!fileCache) await this.loadAll(); fileCache.rooms[code] = obj; writeFile(); },
   async remove(code) { delete fileCache.rooms[code]; writeFile(); },
   async getMeta(k) { if (!fileCache) await this.loadAll(); return fileCache.meta[k] || null; },
-  async setMeta(k, v) { fileCache.meta[k] = v; writeFile(); },
+  async setMeta(k, v) { if (!fileCache) await this.loadAll(); fileCache.meta[k] = v; writeFile(); },
 };
 
 // Redis "vero" (Render Key Value o qualsiasi Redis): variabile REDIS_URL

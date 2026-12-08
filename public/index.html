@@ -27,6 +27,7 @@
     <div class="muted" style="text-align:center">oppure entra con il codice</div>
     <div class="row"><input id="joincode" maxlength="4" placeholder="CODICE" style="text-transform:uppercase;letter-spacing:4px;text-align:center"><button id="btnJoin">Entra</button></div>
     <div class="err" id="homeErr"></div>
+    <div class="profilecard" id="profcard"></div>
     <div class="homelinks"><button class="ghost" id="btnTutHome">📖 Come si gioca</button><button class="ghost" id="btnInstall" style="display:none">📲 Installa l'app</button></div>
   </div>
 </div>
@@ -36,7 +37,8 @@
   <div style="text-align:center"><div class="muted">Codice stanza</div><div class="code" id="lcode">----</div>
     <div class="row" style="justify-content:center"><button id="btnShare">🔗 Invita amici</button></div></div>
   <div class="box"><div class="row" style="align-items:center;justify-content:space-between"><h3>Giocatori <span id="lcount" class="muted"></span></h3><button id="btnBot" style="padding:7px 10px;font-size:13px">🤖 + Bot</button></div><div class="plist" id="lplayers"></div></div>
-  <div class="box"><h3>Il tuo colore</h3><div class="colors" id="lcolors"></div></div>
+  <div class="box" id="lmapbox"><h3>Mappa</h3><div class="maps" id="lmaps"></div></div>
+  <div class="box"><div class="row" style="align-items:center;justify-content:space-between"><h3>Il tuo colore</h3><button id="btnArmLobby" style="padding:7px 10px;font-size:13px">🛡️ Armeria</button></div><div class="colors" id="lcolors"></div></div>
   <div class="box" id="lfacbox"><h3>La tua fazione</h3><div class="facs" id="lfacs"></div></div>
   <div class="box" id="lsettings"><h3>Regole della partita</h3>
     <label>Modalità<select id="sMode"><option value="obiettivi">Obiettivi segreti (Risiko classico)</option><option value="mondo">Conquista del mondo</option></select></label>
@@ -88,6 +90,7 @@
 <div id="info"></div>
 <div id="defend" class="modal"><div class="box" id="defbox"></div></div>
 <div id="over" class="modal"><div class="box" id="overbox"></div></div>
+<div id="armory" class="modal"><div class="box" id="armbox"></div></div>
 <div id="shop" class="modal"><div class="box" id="shopbox"></div></div>
 <div id="recap" class="modal"><div class="box" id="recapbox"></div></div>
 <div id="tutorial" class="modal"><div class="box" id="tutbox"></div></div>

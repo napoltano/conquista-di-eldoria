@@ -14,6 +14,18 @@ Gioco di strategia e conquista in stile Risiko, online, da **2 a 12 giocatori**,
 - Mappa illustrata: confini morbidi, montagne, foreste, deserti, vulcani, navi e mostri marini.
 - **Tutorial** al primo avvio, pulsante 🎯 "il mio fronte", scheda dettagli tenendo premuto un territorio.
 
+### Mappe 🗺️
+| Mappa | Territori | Regni | Giocatori | Carattere |
+|---|---|---|---|---|
+| **Eldoria** | 72 | 8 | 2-12 | Il mondo classico, continenti e rotte marittime |
+| **Arcipelago delle Mille Isole** | 48 | 6 | 2-8 | Tante isole e rotte: galeoni e grifoni contano molto |
+| **Valle di Ferro** | 36 | 5 | 2-6 | Un unico continente con confini di terra: partite rapide |
+
+Le mappe si generano con `python3 tools/gen_map.py <id>` a partire da `tools/map_configs.py`: per aggiungerne una basta descrivere regni, territori e rotte.
+
+### Profilo, corone e Armeria 👑
+Ogni dispositivo ha un profilo (senza registrazione). A fine partita si guadagnano **corone**: 20 per aver giocato, +60 per la vittoria, +1 ogni 10 oro rimasto, +10 per ogni avversario eliminato. Nell'**Armeria** si sbloccano forme delle armate (scudo, rombo, esagono, stella, torre, corona), motivi degli stendardi che decorano i propri territori (righe, puntini, scacchi, onde, rune, stelle) ed emblemi che sventolano sulla propria roccaforte. Sono solo estetici: non cambiano l'equilibrio.
+
 ### Meno attese quando si è in tanti ⚡
 - **Rinforzi simultanei**: a inizio giro tutti schierano insieme, poi si attacca a turno (attivi in automatico da 7 giocatori in su).
 - **Turni di squadra simultanei**: i compagni giocano il turno contemporaneamente. Con 12 giocatori in 3 squadre un giro dura 3 turni invece di 12.
@@ -109,5 +121,6 @@ npm test           # partite simulate tra bot con tutte le combinazioni di regol
 - `src/game.js`: motore delle regole. Il server decide tutto, dadi compresi, quindi nessuno può barare.
 - `src/bot.js`: intelligenza artificiale dei bot.
 - `src/storage.js`: salvataggio su Upstash Redis o su file.
-- `src/map.json`: mappa di Eldoria, generata da `tools/gen_map.py`, dove si possono anche ritoccare i bonus dei regni.
+- `src/maps/*.json`: le mappe, generate da `tools/gen_map.py` con le configurazioni di `tools/map_configs.py`.
+- `src/profiles.js`: profili, corone e personalizzazioni.
 - `public/`: l'app di gioco (`index.html`, `app.js`, `style.css`), service worker e icone.

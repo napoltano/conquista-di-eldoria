@@ -1,6 +1,6 @@
 // Service worker: app installabile, avvio veloce e notifiche "è il tuo turno".
-const CACHE = 'eldoria-v5';
-const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/map.json', '/factions.json', '/icon-192.png', '/manifest.webmanifest'];
+const CACHE = 'eldoria-v6';
+const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/maps/eldoria.json', '/maps.json', '/factions.json', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

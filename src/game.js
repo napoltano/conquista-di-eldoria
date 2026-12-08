@@ -1,7 +1,7 @@
 // Motore di gioco "Conquista di Eldoria" — regole Risiko (edizione italiana) adattate fino a 12 giocatori,
 // con regole della casa opzionali (squadre, fazioni, carte crescenti, spostamento lungo, dadi del difensore).
 'use strict';
-const MAP = require('./map.json');
+const { getMap, MAP_LIST } = require('./maps');
 
 const COLORS = [
   { id: 'rosso', name: 'Rosso', hex: '#d7263d' },
@@ -36,11 +36,6 @@ const TRIS = { cannone: 4, fante: 6, cavaliere: 8, misto: 10, jolly: 12 };
 const ESCALATE = [4, 6, 8, 10, 12, 15];
 const DEFEND_MS = 15000;
 
-const N_TERR = MAP.territories.length;
-const ADJ = Array.from({ length: N_TERR }, () => new Set());
-for (const [a, b] of MAP.adjacency) { ADJ[a].add(b); ADJ[b].add(a); }
-const SEA = new Set(MAP.seaLinks.flatMap(l => [`${l.a}-${l.b}`, `${l.b}-${l.a}`]));
-const CONT = Object.fromEntries(MAP.continents.map(c => [c.id, c]));
 const BOT_NAMES = ['Re Aldric', 'Strega Morwen', 'Gorbag l\'Orco', 'Lady Isolde', 'Thrain Barbaferro', 'Sylas Lunargento', 'Capitano Brann', 'Zahra del Deserto', 'Ignis il Rosso', 'Frida del Gelo', 'Lord Vexmoor', 'Elowen'];
 
 function shuffle(arr, rnd) {
@@ -52,28 +47,29 @@ function shuffle(arr, rnd) {
 }
 
 // Armate iniziali: in Risiko il totale sul tavolo è ~2,5–2,9 volte i territori (es. 3 gioc. × 35 su 42).
-function initialArmies(n) { return Math.max(Math.ceil(N_TERR / n) + 6, Math.round((N_TERR * 2.7) / n)); }
+function initialArmies(n, N_TERR = 72) { return Math.max(Math.ceil(N_TERR / n) + 6, Math.round((N_TERR * 2.7) / n)); }
 
 // Obiettivi territoriali: Risiko chiede 24/42 e 18/42 (con 2 armate). Con più di 6 giocatori la soglia scende.
-function territoryTargets(n) {
+function territoryTargets(n, N_TERR = 72) {
   const k = n <= 6 ? 1 : 1 - 0.055 * (n - 6);
   const start = Math.ceil(N_TERR / n);
   return { big: Math.max(start + 10, Math.round(N_TERR * (24 / 42) * k)), small: Math.max(start + 6, Math.round(N_TERR * (18 / 42) * k)) };
 }
 
-function buildObjectives(players, rnd) {
-  const { big, small } = territoryTargets(players.length);
-  const conts = MAP.continents;
+function buildObjectives(players, rnd, M) {
+  const { big, small } = territoryTargets(players.length, M.N);
+  const conts = M.MAP.continents;
   const pool = [];
   pool.push({ type: 'territories', count: big, min: 1 }, { type: 'territories', count: big, min: 1 });
   pool.push({ type: 'territories', count: small, min: 2 }, { type: 'territories', count: small, min: 2 });
   const pairs = [];
   for (let i = 0; i < conts.length; i++) for (let j = i + 1; j < conts.length; j++) {
     const tot = conts[i].territories.length + conts[j].territories.length;
-    if (tot >= 16 && tot <= 21) pairs.push([conts[i].id, conts[j].id, tot]);
+    const lo = Math.round(M.N * 16 / 72), hi = Math.round(M.N * 21 / 72);
+    if (tot >= lo && tot <= hi) pairs.push([conts[i].id, conts[j].id, tot]);
   }
   shuffle(pairs, rnd);
-  for (const [a, b, tot] of pairs.slice(0, 8)) pool.push({ type: 'continents', list: [a, b], plusOne: tot <= 17 });
+  for (const [a, b, tot] of pairs.slice(0, 8)) pool.push({ type: 'continents', list: [a, b], plusOne: tot <= Math.round(M.N * 17 / 72) && conts.length > 2 });
   for (const p of players) pool.push({ type: 'destroy', color: p.color, fallback: big });
   shuffle(pool, rnd);
   const out = [], remaining = pool.slice();
@@ -85,8 +81,8 @@ function buildObjectives(players, rnd) {
   return out;
 }
 
-function objectiveText(o, colorsById) {
-  const cn = id => CONT[id].name.split(',')[0];
+function objectiveText(o, colorsById, M) {
+  const cn = id => (M ? M.CONT[id].name : id).split(',')[0];
   if (!o) return '';
   if (o.type === 'world') return 'Conquista tutti i territori di Eldoria.';
   if (o.type === 'team') return 'Conquista tutta Eldoria insieme alla tua squadra.';
@@ -107,6 +103,7 @@ const DEFAULT_SETTINGS = {
   mode: 'obiettivi', placement: 'turni', turnSeconds: 0, defenderDice: false, escalating: false, longFortify: false,
   teams: 0, factions: false,
   simReinforce: false,   // rinforzi simultanei: a inizio giro tutti schierano insieme
+  map: 'eldoria',
   teamTurns: true,       // in squadra i compagni giocano il turno contemporaneamente
   shop: true,            // bottega con truppe speciali comprate con l'oro
   betSeconds: 30,        // finestra di scommesse prima di ogni nuova battaglia
@@ -119,7 +116,6 @@ const SHOP = {
   mago:    { name: 'Mago', icon: '🧙', price: 30, desc: '+4 armate subito su un tuo territorio.' },
 };
 const AIR_RANGE = 340, NAVAL_RANGE = 420;
-const tdist = (a, b) => Math.hypot(MAP.territories[a].x - MAP.territories[b].x, MAP.territories[a].y - MAP.territories[b].y);
 
 // ---------- cronaca epica ----------
 const pick = (arr, rnd) => arr[Math.floor(rnd() * arr.length)];
@@ -144,6 +140,7 @@ class Game {
   constructor(opts = {}) {
     this.rnd = opts.rnd || Math.random;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, opts.settings || {});
+    this.rebind();
     this.players = [];
     this.phase = 'lobby';   // lobby | setup | muster | turn | over
     this.log = [];
@@ -155,6 +152,9 @@ class Game {
     this.battles = [];
   }
 
+  // collega la mappa scelta (non viene salvata: si ricava da settings.map)
+  rebind() { Object.defineProperty(this, 'M', { value: getMap(this.settings.map), writable: true, configurable: true, enumerable: false }); }
+
   // ------------- lobby -------------
   addPlayer(id, name, bot = false) {
     if (this.phase !== 'lobby') return this.err('La partita è già iniziata.');
@@ -163,7 +163,7 @@ class Game {
     const color = COLORS.find(c => !used.has(c.id)).id;
     const usedF = new Set(this.players.map(p => p.faction));
     const faction = FACTION_IDS.find(f => !usedF.has(f)) || FACTION_IDS[this.players.length % FACTION_IDS.length];
-    this.players.push({ id, name: String(name).slice(0, 18) || 'Giocatore', color, faction, team: 0, bot, alive: true, cards: [], objective: null, connected: true });
+    this.players.push({ id, name: String(name).slice(0, 18) || 'Giocatore', color, faction, team: 0, bot, alive: true, cards: [], objective: null, connected: true, look: bot ? { shape: 'scudo', pattern: 'nessuno', emblem: '🤖' } : null, kills: 0 });
     this.autoTeams();
     // con tanti giocatori proponi un timer, se l'host non l'ha mai toccato
     if (this.players.length >= 7 && !this.settings.timerTouched && !this.settings.turnSeconds) this.settings.turnSeconds = 90;
@@ -214,6 +214,7 @@ class Game {
     if (this.phase !== 'lobby') return this.err('Partita in corso.');
     if (s.mode && ['obiettivi', 'mondo'].includes(s.mode)) this.settings.mode = s.mode;
     if (s.placement && ['turni', 'simultaneo'].includes(s.placement)) this.settings.placement = s.placement;
+    if (s.map && MAP_LIST.some(m => m.id === s.map)) { this.settings.map = s.map; this.rebind(); }
     if (s.turnSeconds !== undefined) { this.settings.turnSeconds = Math.max(0, Math.min(600, Number(s.turnSeconds) || 0)); this.settings.timerTouched = true; }
     for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns', 'shop']) if (s[k] !== undefined) this.settings[k] = !!s[k];
     if (s.betSeconds !== undefined && [0, 10, 20, 30].includes(Number(s.betSeconds))) this.settings.betSeconds = Number(s.betSeconds);
@@ -230,6 +231,8 @@ class Game {
     if (this.phase !== 'lobby') return this.err('Già iniziata.');
     const n = this.players.length;
     if (n < 2) return this.err('Servono almeno 2 giocatori.');
+    const maxP = this.M.MAP.players ? this.M.MAP.players[1] : 12;
+    if (n > maxP) return this.err(`La mappa ${this.M.MAP.name} è per al massimo ${maxP} giocatori: scegline un'altra.`);
     const T = this.settings.teams;
     if (T) for (let k = 1; k <= T; k++) if (!this.players.some(p => p.team === k)) return this.err('Ogni squadra deve avere almeno un giocatore.');
     shuffle(this.players, this.rnd);
@@ -240,13 +243,13 @@ class Game {
       while (groups.some(g => g.length)) for (const g of groups) if (g.length) order.push(g.shift());
       this.players = order;
     }
-    this.owner = new Array(N_TERR).fill(-1);
-    this.armies = new Array(N_TERR).fill(0);
-    const order = shuffle([...Array(N_TERR).keys()], this.rnd);
+    this.owner = new Array(this.M.N).fill(-1);
+    this.armies = new Array(this.M.N).fill(0);
+    const order = shuffle([...Array(this.M.N).keys()], this.rnd);
     order.forEach((t, i) => { this.owner[t] = i % n; this.armies[t] = 1; });
-    const start = initialArmies(n);
+    const start = initialArmies(n, this.M.N);
     this.pending = this.players.map((_, i) => start - this.owner.filter(o => o === i).length);
-    const deck = [...Array(N_TERR).keys()].map(t => ({ t, s: SYMBOLS[t % 3] }));
+    const deck = [...Array(this.M.N).keys()].map(t => ({ t, s: SYMBOLS[t % 3] }));
     deck.push({ t: -1, s: 'jolly' }, { t: -1, s: 'jolly' });
     this.deck = shuffle(deck, this.rnd);
     this.discard = [];
@@ -255,7 +258,7 @@ class Game {
     if (n === 2 && !T) this.settings.mode = 'mondo';
     if (T) this.players.forEach(p => { p.objective = { type: 'team' }; });
     else if (this.settings.mode === 'obiettivi') {
-      const objs = buildObjectives(this.players, this.rnd);
+      const objs = buildObjectives(this.players, this.rnd, this.M);
       this.players.forEach((p, i) => { p.objective = objs[i]; this.convertDestroyIfNeeded(i); });
     } else this.players.forEach(p => { p.objective = { type: 'world' }; });
     this.players.forEach(p => {
@@ -295,10 +298,10 @@ class Game {
     this.news.push(n); if (this.news.length > 80) this.news.shift();
   }
   terrCount(i) { let c = 0; for (const o of this.owner) if (o === i) c++; return c; }
-  ownsContinent(i, cid) { return CONT[cid].territories.every(t => this.owner[t] === i); }
+  ownsContinent(i, cid) { return this.M.CONT[cid].territories.every(t => this.owner[t] === i); }
   nameOf(i) { return this.players[i] ? this.players[i].name : '?'; }
-  tn(t) { return MAP.territories[t].name; }
-  cn(c) { return CONT[c].name.split(',')[0]; }
+  tn(t) { return this.M.MAP.territories[t].name; }
+  cn(c) { return this.M.CONT[c].name.split(',')[0]; }
   ally(i, j) { return i === j || (!!this.settings.teams && this.players[i] && this.players[j] && this.players[i].team === this.players[j].team); }
   fac(i) { return this.players[i] && this.players[i].faction; }
   isAuto(i) { const p = this.players[i]; return !!(p && (p.bot || p.left || p.autopilot)); }
@@ -322,7 +325,7 @@ class Game {
     const min = this.fac(i) === 'gelo' ? 5 : 1;
     let base = Math.max(min, Math.floor(terr / 3));
     const bonuses = [];
-    for (const c of MAP.continents) if (this.ownsContinent(i, c.id)) { base += c.bonus; bonuses.push(c.id); }
+    for (const c of this.M.MAP.continents) if (this.ownsContinent(i, c.id)) { base += c.bonus; bonuses.push(c.id); }
     if (this.fac(i) === 'umani') base += 2;
     return { total: base, territories: terr, continents: bonuses };
   }
@@ -331,14 +334,14 @@ class Game {
 
   canLongMove(i) { return this.settings.longFortify || this.fac(i) === 'elfi'; }
   connected(i, from, to) {
-    if (ADJ[from].has(to)) return true;
+    if (this.M.ADJ[from].has(to)) return true;
     if (!this.canLongMove(i)) return false;
     const seen = new Set([from]), q = [from];
-    while (q.length) { const u = q.shift(); for (const v of ADJ[u]) if (!seen.has(v) && this.owner[v] === i) { if (v === to) return true; seen.add(v); q.push(v); } }
+    while (q.length) { const u = q.shift(); for (const v of this.M.ADJ[u]) if (!seen.has(v) && this.owner[v] === i) { if (v === to) return true; seen.add(v); q.push(v); } }
     return false;
   }
   frontier(i) {
-    const f = this.owner.map((o, t) => (o === i && [...ADJ[t]].some(u => !this.ally(this.owner[u], i)) ? t : -1)).filter(t => t >= 0);
+    const f = this.owner.map((o, t) => (o === i && [...this.M.ADJ[t]].some(u => !this.ally(this.owner[u], i)) ? t : -1)).filter(t => t >= 0);
     return f.length ? f : this.owner.map((o, t) => (o === i ? t : -1)).filter(t => t >= 0);
   }
 
@@ -560,9 +563,9 @@ class Game {
     const pl = this.players[i];
     if (naval) {
       if (!pl.items || !pl.items.galeone) return this.err('Non hai galeoni: comprane uno in bottega.');
-      if (!MAP.territories[from].coastal || !MAP.territories[to].coastal) return this.err('Lo sbarco parte e arriva su territori costieri.');
-      if (tdist(from, to) > NAVAL_RANGE) return this.err('Troppo lontano per il galeone.');
-    } else if (!ADJ[from].has(to)) return this.err('I territori non sono confinanti.');
+      if (!this.M.MAP.territories[from].coastal || !this.M.MAP.territories[to].coastal) return this.err('Lo sbarco parte e arriva su territori costieri.');
+      if (this.M.dist(from, to) > NAVAL_RANGE) return this.err('Troppo lontano per il galeone.');
+    } else if (!this.M.ADJ[from].has(to)) return this.err('I territori non sono confinanti.');
     if (this.battles.some(bt => bt.to === to)) return this.err('Su quel territorio c\'è già una battaglia in corso.');
     const defender = this.owner[to];
     const ad = Math.max(1, Math.min(3, this.armies[from] - 1, blitz ? 3 : (dice || 3)));
@@ -684,7 +687,7 @@ class Game {
     if ((p.items.grifoni || 0) - st.airUsed <= 0) return this.err(p.items.grifoni ? 'Le tue squadriglie hanno già volato in questo turno.' : 'Non hai grifoni: comprali in bottega.');
     if (this.owner[from] !== i) return this.err('Decolla da un tuo territorio.');
     if (this.ally(this.owner[to], i)) return this.err('Scegli un bersaglio nemico.');
-    if (tdist(from, to) > AIR_RANGE) return this.err('Bersaglio fuori gittata.');
+    if (this.M.dist(from, to) > AIR_RANGE) return this.err('Bersaglio fuori gittata.');
     st.airUsed++;
     const dice = rollN(3, this.rnd);
     if (this.golems[to] !== undefined) { /* il golem non ferma gli aerei */ }
@@ -704,7 +707,7 @@ class Game {
     const front = this.frontier(i);
     const out = {};
     const score = t => {
-      const foes = [...ADJ[t]].filter(u => !this.ally(this.owner[u], i));
+      const foes = [...this.M.ADJ[t]].filter(u => !this.ally(this.owner[u], i));
       const threat = foes.reduce((s, u) => s + this.armies[u], 0);
       const weak = foes.length ? Math.min(...foes.map(u => this.armies[u])) : 99;
       return threat * 0.6 + (weak <= 2 ? 3 : 0) - (this.armies[t] + (out[t] || 0)) * 0.9;
@@ -742,7 +745,7 @@ class Game {
     const A = rollN(ad, this.rnd), D = rollN(dd, this.rnd);
     const mods = { a: false, d: false };
     const fa = this.fac(i), fd = this.fac(defender);
-    if ((fa === 'orchi' && ad === 3) || (fa === 'pirati' && SEA.has(`${from}-${to}`))) { if (A[0] < 6) { A[0]++; mods.a = true; } }
+    if ((fa === 'orchi' && ad === 3) || (fa === 'pirati' && this.M.SEA.has(`${from}-${to}`))) { if (A[0] < 6) { A[0]++; mods.a = true; } }
     if (naval && !mods.a && A[0] < 6) { A[0]++; mods.a = true; }
     if ((fd === 'nani' || (this.golems && this.golems[to] !== undefined)) && D[0] < 6) { D[0]++; mods.d = true; }
     A.sort((x, y) => y - x); D.sort((x, y) => y - x);
@@ -797,7 +800,7 @@ class Game {
 
   snapshotContinents() {
     this.continentOwner = {};
-    for (const c of MAP.continents) {
+    for (const c of this.M.MAP.continents) {
       const o = this.owner[c.territories[0]];
       this.continentOwner[c.id] = c.territories.every(t => this.owner[t] === o) ? o : -1;
     }
@@ -805,7 +808,7 @@ class Game {
   continentNews() {
     const prev = this.continentOwner || {};
     this.snapshotContinents();
-    for (const c of MAP.continents) {
+    for (const c of this.M.MAP.continents) {
       const a = prev[c.id] ?? -1, b = this.continentOwner[c.id];
       if (a === b) continue;
       if (b >= 0) this.addNews('continent', { p: this.nameOf(b), c: this.cn(c.id) });
@@ -819,7 +822,7 @@ class Game {
     const pl = this.players[i];
     if (!pl.dragons) return this.err('Non hai più draghi.');
     if (this.ally(this.owner[to], i)) return this.err('Scegli un territorio nemico.');
-    if (![...ADJ[to]].some(u => this.owner[u] === i)) return this.err('Il drago può colpire solo territori confinanti con i tuoi.');
+    if (![...this.M.ADJ[to]].some(u => this.owner[u] === i)) return this.err('Il drago può colpire solo territori confinanti con i tuoi.');
     if (this.armies[to] < 2) return this.err('Lì c\'è una sola armata: il drago non serve.');
     const kill = Math.min(5, Math.floor(this.armies[to] / 2));
     this.armies[to] -= kill; pl.dragons--;
@@ -852,6 +855,7 @@ class Game {
     this.players[by].cards.push(...dp.cards);
     dp.cards = [];
     this.players[by].gold = (this.players[by].gold || 0) + 50;
+    this.players[by].kills = (this.players[by].kills || 0) + 1;
     for (const bt of this.battles.filter(b => b.defender === def || b.attacker === def)) { if (this.tp[bt.attacker] && this.tp[bt.attacker].phase === 'battle') this.tp[bt.attacker].phase = 'attack'; }
     this.battles = this.battles.filter(b => b.defender !== def && b.attacker !== def);
     if (this.tp[def]) this.tp[def].phase = 'done';
@@ -936,12 +940,12 @@ class Game {
     if (!o) return false;
     let done = false;
     const mine = this.owner.map((ow, t) => (ow === i ? t : -1)).filter(t => t >= 0);
-    if (o.type === 'world') done = mine.length === N_TERR;
+    if (o.type === 'world') done = mine.length === this.M.N;
     else if (o.type === 'team') done = this.owner.every(ow => this.ally(ow, i));
     else if (o.type === 'territories') done = mine.filter(t => this.armies[t] >= o.min).length >= o.count;
     else if (o.type === 'destroy') { if (o.converted) done = mine.length >= o.fallback; }
     else if (o.type === 'continents') {
-      const owned = MAP.continents.filter(c => this.ownsContinent(i, c.id)).map(c => c.id);
+      const owned = this.M.MAP.continents.filter(c => this.ownsContinent(i, c.id)).map(c => c.id);
       done = o.list.every(c => owned.includes(c)) && (!o.plusOne || owned.length >= o.list.length + 1);
     }
     if (done) this.win(i);
@@ -956,7 +960,7 @@ class Game {
     this.winnerTeam = T ? this.players[i].team : null;
     this.addLog(T
       ? `🏆 Vince la Squadra ${this.players[i].team}: ${this.players.filter(p => p.team === this.players[i].team).map(p => p.name).join(', ')}!`
-      : `🏆 ${this.nameOf(i)} ha vinto! Obiettivo: ${objectiveText(this.players[i].objective, this.colorsById)}`);
+      : `🏆 ${this.nameOf(i)} ha vinto! Obiettivo: ${objectiveText(this.players[i].objective, this.colorsById, this.M)}`);
     this.addNews('continent', { p: T ? `la Squadra ${this.players[i].team}` : this.nameOf(i), c: 'Eldoria' });
     this.bump(true);
     return true;
@@ -1063,14 +1067,14 @@ class Game {
     const tpPub = {};
     for (const [k, v] of Object.entries(this.tp || {})) tpPub[k] = { phase: v.phase, reinforce: v.reinforce, reinforceInfo: v.reinforceInfo, conquer: v.conquer, conquered: v.conquered, airUsed: v.airUsed || 0 };
     const pub = {
-      phase: this.phase, version: this.version, settings: this.settings,
+      phase: this.phase, version: this.version, settings: this.settings, mapId: this.M.id,
       players: this.players.map((p, i) => ({
         id: p.id, name: p.name, color: p.color, faction: p.faction, team: p.team, bot: !!p.bot, autopilot: !!p.autopilot,
         alive: p.alive, left: !!p.left, connected: p.connected !== false, dragons: p.dragons || 0,
         cards: p.cards.length, territories: this.owner ? this.terrCount(i) : 0,
         armies: this.owner ? this.armies.reduce((s, a, t) => s + (this.owner[t] === i ? a : 0), 0) : 0,
         pending: this.pending ? this.pending[i] : 0, ready: this.setupReady ? this.setupReady[i] : false,
-        gold: p.gold ?? 100, items: p.items || {},
+        gold: p.gold ?? 100, items: p.items || {}, look: p.look || null, profileId: p.profileId || null,
       })),
       bets: this.bets || [], betResults: (this.betResults || []).slice(-10),
       log: this.log.slice(-60), news: this.news.slice(-30),
@@ -1082,16 +1086,16 @@ class Game {
       lastAir: this.lastAir, lastSpecial: this.lastSpecial, lastAutoPlace: this.lastAutoPlace,
       setupCap: this.phase === 'setup' && this.settings.placement === 'turni' ? Math.min(3, this.pendingAtRoundStart) - this.placedThisRound : null,
       winner: this.winner ?? null, winnerTeam: this.winnerTeam ?? null,
-      targets: territoryTargets(Math.max(2, this.players.length)),
+      targets: territoryTargets(Math.max(2, this.players.length), this.M.N),
       nextTrade: this.settings.escalating && this.owner ? this.nextTradeValue() : null,
     };
     if (me >= 0) {
       const p = this.players[me];
       pub.me = me;
       pub.myCards = p.cards;
-      pub.myObjective = p.objective ? objectiveText(p.objective, this.colorsById || {}) : null;
+      pub.myObjective = p.objective ? objectiveText(p.objective, this.colorsById || {}, this.M) : null;
     }
-    if (this.phase === 'over') pub.objectives = this.players.map(p => objectiveText(p.objective, this.colorsById));
+    if (this.phase === 'over') pub.objectives = this.players.map(p => objectiveText(p.objective, this.colorsById, this.M));
     return pub;
   }
 }
@@ -1108,4 +1112,4 @@ function trisValue(cards) {
   return 0;
 }
 
-module.exports = { Game, SHOP, AIR_RANGE, NAVAL_RANGE, tdist, COLORS, FACTIONS, MAP, ADJ, SEA, CONT, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };
+module.exports = { Game, SHOP, AIR_RANGE, NAVAL_RANGE, COLORS, FACTIONS, getMap, MAP_LIST, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };

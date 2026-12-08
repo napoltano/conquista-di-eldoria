@@ -1,7 +1,5 @@
 // Esegue un'azione di gioco per conto di un giocatore (umano o bot).
 'use strict';
-const { ADJ } = require('./game');
-const ADJ_OK = (g, a) => Number.isInteger(a.from) && Number.isInteger(a.to) && ADJ[a.from] && ADJ[a.from].has(a.to) && !g.ally(g.owner[a.to], a.attacker);
 function applyAction(g, me, a) {
   switch (a.type) {
     case 'placeSetup': return g.placeSetup(me, a.t, a.n);
