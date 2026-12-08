@@ -10,7 +10,9 @@ Gioco di strategia e conquista in stile Risiko, online, da **2 a 12 giocatori**,
 - **Chat** con reazioni rapide, già nella sala d'attesa.
 - **Salvataggio** delle partite su database (Upstash Redis, gratuito), così sopravvivono ai riavvii del server.
 - **App installabile** (PWA) sulla schermata Home, senza store.
-- Dadi animati, esplosioni di conquista, armate che si spostano, **effetti sonori e musica** (generati dal browser, nessun file audio).
+- **Narratore** 🎙️ a voce (sintesi vocale italiana del telefono) e a testo: annuncia assalti, conquiste, disfatte, imprese ed eliminazioni.
+- **Suoni diversi per ogni attacco**: tamburi e corni per gli assalti, carica e clangore di spade, onde e cannoni per gli sbarchi, ali e bombe per i grifoni, ruggito per i draghi, magia per i maghi, gong per le eliminazioni (tutto generato dal browser, nessun file audio).
+- **Animazioni di battaglia**: freccia e spade sul territorio attaccato, soldati che caricano, scintille, bandiera piantata e colore che invade il territorio conquistato, galeoni che navigano, stormi di grifoni con esplosioni, fiamme del drago, schermata di eliminazione e mappa che trema nelle battaglie più grandi.
 - Mappa illustrata: confini morbidi, montagne, foreste, deserti, vulcani, navi e mostri marini.
 - **Tutorial** al primo avvio, pulsante 🎯 "il mio fronte", scheda dettagli tenendo premuto un territorio.
 

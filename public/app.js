@@ -81,6 +81,31 @@ const Audio = (() => {
     fanfare() { const t = ctx.currentTime; [[60, 0], [64, .15], [67, .3], [72, .45], [67, .7], [72, .85]].forEach(([n, d]) => { tone(midi(n), t + d, 0.4, 'sawtooth', 0.06); tone(midi(n - 12), t + d, 0.4, 'triangle', 0.1); }); },
     news() { const t = ctx.currentTime; tone(midi(67), t, 0.25, 'triangle', 0.07); tone(midi(74), t + 0.12, 0.4, 'triangle', 0.07); },
     lose() { const t = ctx.currentTime; [67, 63, 60].forEach((n, k) => tone(midi(n), t + k * 0.2, 0.5, 'triangle', 0.12)); },
+    // ---- suoni di battaglia, diversi per tipo di attacco ----
+    clash(n = 3) { const t = ctx.currentTime; for (let k = 0; k < n; k++) { const tt = t + k * 0.16 + Math.random() * 0.05; noise(tt, 0.09, 3800 + Math.random() * 1500, 0.32, 6); tone(2400 + Math.random() * 900, tt, 0.35, 'sine', 0.05); tone(3600 + Math.random() * 600, tt + 0.005, 0.25, 'sine', 0.03); } },
+    drums(fast) { const t = ctx.currentTime, step = fast ? 0.11 : 0.2, n = fast ? 8 : 5; for (let k = 0; k < n; k++) { const tt = t + k * step; const o = tone(k % 2 ? 95 : 70, tt, 0.22, 'sine', k % 4 === 0 ? 0.5 : 0.32); o.frequency.exponentialRampToValueAtTime(40, tt + 0.2); noise(tt, 0.06, 180, 0.15, 1); } },
+    horn(long) { const t = ctx.currentTime, d = long ? 1.4 : 0.8; [[50, 0], [57, 0.02]].forEach(([n, off]) => { const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(midi(n) * 0.97, t + off); o.frequency.linearRampToValueAtTime(midi(n), t + off + 0.15);
+        lfo.frequency.value = 5; lg.gain.value = 3; lfo.connect(lg); lg.connect(o.frequency);
+        f.type = 'lowpass'; f.frequency.setValueAtTime(400, t); f.frequency.linearRampToValueAtTime(1600, t + 0.3); f.frequency.linearRampToValueAtTime(700, t + d);
+        o.connect(f); f.connect(g); g.connect(master); g.gain.setValueAtTime(0.0001, t + off); g.gain.exponentialRampToValueAtTime(0.11, t + off + 0.12); g.gain.setValueAtTime(0.11, t + off + d - 0.25); g.gain.exponentialRampToValueAtTime(0.0001, t + off + d);
+        o.start(t + off); lfo.start(t + off); o.stop(t + off + d + 0.05); lfo.stop(t + off + d + 0.05); }); },
+    waves() { const t = ctx.currentTime; for (let k = 0; k < 2; k++) { const len = ctx.sampleRate * 1.6, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); f.type = 'lowpass'; f.frequency.value = 700; src.buffer = buf; src.connect(f); f.connect(g); g.connect(master);
+        const tt = t + k * 0.7; g.gain.setValueAtTime(0.0001, tt); g.gain.exponentialRampToValueAtTime(0.22, tt + 0.6); g.gain.exponentialRampToValueAtTime(0.0001, tt + 1.5); src.start(tt); src.stop(tt + 1.6); } },
+    cannon(n = 2) { const t = ctx.currentTime; for (let k = 0; k < n; k++) { const tt = t + k * 0.35; const o = tone(110, tt, 0.6, 'sine', 0.55); o.frequency.exponentialRampToValueAtTime(35, tt + 0.5); const f = noise(tt, 0.4, 600, 0.45, 0.5); f.type = 'lowpass'; } },
+    wings() { const t = ctx.currentTime; for (let k = 0; k < 7; k++) { const f = noise(t + k * 0.13, 0.1, 700, 0.22, 1.2); f.frequency.exponentialRampToValueAtTime(300, t + k * 0.13 + 0.1); } const w = noise(t + 0.5, 0.8, 500, 0.18, 0.6); w.frequency.exponentialRampToValueAtTime(3000, t + 1.2); },
+    bomb(n = 1) { const t = ctx.currentTime; for (let k = 0; k < Math.max(1, n); k++) { const tt = t + k * 0.28; const o = tone(1400, tt, 0.45, 'sine', 0.06); o.frequency.exponentialRampToValueAtTime(250, tt + 0.42); const b = tone(80, tt + 0.42, 0.5, 'sine', 0.5); b.frequency.exponentialRampToValueAtTime(30, tt + 0.9); noise(tt + 0.42, 0.45, 900, 0.4, 0.4); } },
+    crash() { const t = ctx.currentTime; const o = tone(600, t, 0.8, 'sawtooth', 0.06); o.frequency.exponentialRampToValueAtTime(60, t + 0.8); noise(t + 0.75, 0.4, 300, 0.4, 0.5); },
+    roar() { const t = ctx.currentTime; const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(70, t + 1.3); lfo.frequency.value = 18; lg.gain.value = 0.5; lfo.connect(lg); lg.connect(g.gain);
+      f.type = 'lowpass'; f.frequency.value = 900; o.connect(f); f.connect(g); g.connect(master); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.15); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+      o.start(t); lfo.start(t); o.stop(t + 1.5); lfo.stop(t + 1.5); const h = noise(t + 0.6, 1.0, 2500, 0.3, 0.5); h.frequency.exponentialRampToValueAtTime(800, t + 1.5); },
+    magic() { const t = ctx.currentTime; [72, 76, 79, 84, 88, 91].forEach((n, k) => { tone(midi(n), t + k * 0.07, 0.6, 'sine', 0.06); tone(midi(n) * 1.007, t + k * 0.07, 0.6, 'sine', 0.04); }); noise(t, 0.8, 7000, 0.05, 2); },
+    stone() { const t = ctx.currentTime; const o = tone(60, t, 0.5, 'triangle', 0.5); o.frequency.exponentialRampToValueAtTime(30, t + 0.4); noise(t, 0.3, 250, 0.4, 0.8); noise(t + 0.08, 0.25, 1200, 0.15, 1.5); },
+    gong() { const t = ctx.currentTime; [[98, .3], [147, .15], [196, .12], [261, .08], [311, .06]].forEach(([f, a]) => tone(f, t, 3.2, 'sine', a)); noise(t, 0.2, 400, 0.15, 1); },
+    alarm() { const t = ctx.currentTime; for (let k = 0; k < 2; k++) { tone(660, t + k * 0.35, 0.18, 'square', 0.05); tone(880, t + k * 0.35 + 0.17, 0.18, 'square', 0.05); } },
+    charge() { const t = ctx.currentTime; for (let k = 0; k < 10; k++) noise(t + k * 0.07 + Math.random() * 0.03, 0.05, 250 + Math.random() * 120, 0.18, 1.5); },
   };
   // musica: modo dorico su re, liuto pizzicato + bordone
   const SCALE = [62, 64, 65, 67, 69, 71, 72, 74, 76];
@@ -107,7 +132,7 @@ const Audio = (() => {
   }
   return {
     unlock() { if (init() && ctx.state === 'suspended') ctx.resume(); this.music(prefs.music); },
-    play(name) { if (!prefs.sfx || !init()) return; try { sfx[name] && sfx[name](); } catch {} },
+    play(name, ...args) { if (!prefs.sfx || !init()) return; try { sfx[name] && sfx[name](...args); } catch {} },
     music(on) {
       if (!init()) return;
       if (on && !musicTimer) { nextNote = ctx.currentTime + 0.1; musicGain.gain.setTargetAtTime(0.8, ctx.currentTime, 0.8); musicTimer = setInterval(schedule, 150); }
@@ -244,10 +269,11 @@ async function loadMap(id = 'eldoria') {
     <g id="pats" pointer-events="none" opacity=".26">${MAP.territories.map(t => `<path id="pt${t.id}" d="${t.d}" fill="none"/>`).join('')}</g></g>`;
   h += `<g opacity=".8">${MAP.decorations.filter(d => !d.sea).map(d => `<use href="#d-${d.k}" class="deco" x="${d.x - 24 * d.s * .8}" y="${d.y - 20 * d.s * .8}" width="${48 * d.s * .8}" height="${40 * d.s * .8}"/>`).join('')}</g>`;
   h += `<g id="names">${MAP.territories.map(t => `<text class="tname" x="${t.x}" y="${t.y + 25}">${esc(t.name)}</text>`).join('')}</g>`;
-  h += `<g id="range" pointer-events="none"></g><g id="ghost" pointer-events="none"></g><g id="plan" pointer-events="none"></g><g id="golems" pointer-events="none"></g>`;
+  h += `<g id="range" pointer-events="none"></g><g id="bmarks" pointer-events="none"></g><g id="ghost" pointer-events="none"></g><g id="plan" pointer-events="none"></g><g id="golems" pointer-events="none"></g>`;
   h += `<g id="badges">${MAP.territories.map(t => `<g class="badge" id="b${t.id}" data-t="${t.id}"><path class="tok" d="${shapePath('cerchio', t.x, t.y, 13)}" fill="#fff"/><text x="${t.x}" y="${t.y + 1}">0</text></g>`).join('')}</g><g id="emblems" pointer-events="none"></g>`;
   h += `<g id="fx" pointer-events="none"></g>`;
   $('#map').innerHTML = h;
+  for (const k of Object.keys(battleMarks)) delete battleMarks[k];
   if (S && S.owner) focusMap(); else fitMap();
 }
 function applyVB() { $('#map').setAttribute('viewBox', `${VB.x} ${VB.y} ${VB.w} ${VB.h}`); }
@@ -1016,9 +1042,7 @@ function showDice(a) {
     draw(false);
     if (++k >= 7) {
       clearInterval(showDice.iv); draw(true);
-      if (a.lostD) floatText(a.to, '−' + a.lostD, '#ff8a80');
-      if (a.lostA) floatText(a.from, '−' + a.lostA, '#ff8a80');
-      if (a.conquered) { burst(a.to, COLORS[P[a.attacker].color], true); Audio.play('win'); } else Audio.play('hit');
+      setTimeout(() => { if (a.lostD) floatText(a.to, '−' + a.lostD, '#ff8a80'); if (a.lostA) floatText(a.from, '−' + a.lostA, '#ff8a80'); }, a.naval ? 2100 : 700);
       if (a.defender === S.me) vib(a.conquered ? [60, 40, 160] : [40]);
     }
   }, 75);
@@ -1027,13 +1051,221 @@ function showDice(a) {
 function runFx() {
   const fresh = at => at && Date.now() - (at - (S.serverNow - S._recv)) < 5000;
   const a = S.lastAttack;
-  if (a && a.at !== seen.attack) { if (seen.attack && fresh(a.at)) showDice(a); seen.attack = a.at; }
+  if (a && a.at !== seen.attack) { if (seen.attack && fresh(a.at)) { showDice(a); FX.result(a); } seen.attack = a.at; }
   const mv = S.lastMove;
   if (mv && mv.at !== seen.move) { if (seen.move && fresh(mv.at)) setTimeout(() => moveToken(mv.from, mv.to, mv.n, COLORS[S.players[mv.owner].color]), a && a.at === mv.at ? 700 : 0); seen.move = mv.at; }
   const d = S.lastDragon;
-  if (d && d.at !== seen.dragon) { if (seen.dragon !== 0 && fresh(d.at)) { dragonFx(d.to, d.kill); Audio.play('dragon'); } seen.dragon = d.at; }
+  if (d && d.at !== seen.dragon) { if (seen.dragon !== 0 && fresh(d.at)) { dragonFx(d.to, d.kill); FX.dragon(d); } seen.dragon = d.at; }
   if (!seen.init) { seen.init = true; seen.attack = seen.attack || 1; seen.move = seen.move || 1; seen.dragon = seen.dragon || 1; }
 }
+
+
+/* =========================================================================
+   NARRATORE (voce + testo) E ANIMAZIONI DI BATTAGLIA
+   ========================================================================= */
+const pickL = a => a[Math.floor(Math.random() * a.length)];
+const fill = (t, v) => t.replace(/\{(\w)\}/g, (_, k) => v[k] ?? '');
+const NARR = {
+  declare: ['{a} lancia l\'assalto su {t}!', 'Squillano i corni: {a} marcia su {t}!', 'Le armate di {a} avanzano verso {t}!', '{a} sfida {d}: si combatte per {t}!'],
+  declareBlitz: ['{a} ordina la carica totale su {t}!', 'Nessuna pietà: {a} vuole {t} a ogni costo!', '{a} getta tutto nella mischia per prendere {t}!'],
+  declareNaval: ['La flotta di {a} salpa verso {t}!', 'Vele all\'orizzonte: {a} sbarca su {t}!', 'I galeoni di {a} puntano dritti su {t}!'],
+  conquer: ['{t} è caduta! Ora sventola il vessillo di {a}.', '{a} conquista {t}!', 'Vittoria per {a}: {t} è sua!', 'Le porte di {t} cedono davanti a {a}!'],
+  conquerBig: ['Che impresa! {a} travolge {t} dopo una battaglia furiosa!', 'Una conquista leggendaria: {t} si arrende a {a}!'],
+  repelled: ['{t} resiste! {d} respinge {a}.', 'Muro di scudi a {t}: {a} deve ritirarsi.', '{d} tiene la posizione: l\'assalto di {a} si infrange su {t}.'],
+  bloody: ['Scambio sanguinoso a {t}: cadono soldati da entrambe le parti.', 'A {t} la battaglia infuria, nessuno cede.'],
+  disaster: ['Disfatta per {a}! {n} soldati perduti sotto le mura di {t}.', 'Un disastro per {a}: {t} è un cimitero di armate.'],
+  air: ['I grifoni di {a} piombano su {t}!', 'Ombre nel cielo: i grifoni di {a} bombardano {t}!'],
+  airShot: ['La contraerea di {t} abbatte i grifoni di {a}!'],
+  mago: ['Il mago di {a} evoca nuove armate a {t}!', 'Lampi e scintille: rinforzi magici per {a} a {t}!'],
+  golem: ['Un golem di pietra si erge a difesa di {t}.'],
+  myTurn: ['Tocca a te, comandante!', 'È il tuo momento, comandante. Eldoria ti guarda.', 'Il destino è nelle tue mani: tocca a te!'],
+  underAttack: ['Allarme! {a} attacca {t}!', 'Ai posti di combattimento: {a} è alle porte di {t}!'],
+};
+const Narrator = (() => {
+  let voice = null, q = [], speaking = false;
+  const loadVoice = () => {
+    try {
+      const vs = speechSynthesis.getVoices().filter(v => /^it/i.test(v.lang));
+      voice = vs.find(v => /google|luca|cosimo|male|uomo|diego/i.test(v.name)) || vs[0] || null;
+    } catch { /* niente voce */ }
+  };
+  if ('speechSynthesis' in window) { loadVoice(); speechSynthesis.onvoiceschanged = loadVoice; }
+  const clean = t => t.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}🤖]/gu, '').replace(/\s+/g, ' ').trim();
+  function next() {
+    if (speaking || !q.length) return;
+    const text = q.shift();
+    try {
+      const u = new SpeechSynthesisUtterance(clean(text));
+      u.lang = 'it-IT'; if (voice) u.voice = voice; u.rate = 1.08; u.pitch = 0.85; u.volume = 0.9;
+      speaking = true;
+      u.onend = u.onerror = () => { speaking = false; setTimeout(next, 150); };
+      speechSynthesis.speak(u);
+      setTimeout(() => { if (speaking) { speaking = false; next(); } }, 9000);
+    } catch { speaking = false; }
+  }
+  return {
+    unlock() { try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(''); u.volume = 0; speechSynthesis.speak(u); } } catch {} },
+    say(text, { voice: v = true, banner = true, prio = 1 } = {}) {
+      if (banner) pushNarration(text, prio);
+      if (!v || prefs.voice === false || !('speechSynthesis' in window) || document.visibilityState !== 'visible') return;
+      if (prio < 2 && q.length >= 1) return;          // non accodare frasi minori
+      if (q.length >= 2) q.splice(0, q.length - 1);   // tieni solo le più recenti
+      q.push(text); next();
+    },
+  };
+})();
+addEventListener('pointerdown', () => Narrator.unlock(), { once: true });
+function pushNarration(msg, prio) { newsQueue.push({ msg: '🎙️ ' + msg, prio }); if (newsQueue.length > 4) newsQueue.splice(0, newsQueue.length - 4); if (!newsShowing) showNextNews(); }
+
+// ---------- animazioni ----------
+function shake(px = 7, ms = 450) { $('#mapwrap').animate([{ transform: 'translate(0,0)' }, { transform: `translate(${-px}px,${px / 2}px)` }, { transform: `translate(${px}px,${-px / 2}px)` }, { transform: `translate(${-px / 2}px,${px / 3}px)` }, { transform: 'translate(0,0)' }], { duration: ms }); }
+function sparks(t, color = '#ffe066', n = 10) {
+  const T = MAP.territories[t];
+  for (let k = 0; k < n; k++) {
+    const a = Math.random() * Math.PI * 2, d = 25 + Math.random() * 35;
+    const l = svgEl('line', { x1: T.x, y1: T.y, x2: T.x + Math.cos(a) * 6, y2: T.y + Math.sin(a) * 6, stroke: color, 'stroke-width': 3, 'stroke-linecap': 'round' });
+    l.animate([{ transform: 'translate(0,0)', opacity: 1 }, { transform: `translate(${Math.cos(a) * d}px,${Math.sin(a) * d}px)`, opacity: 0 }], { duration: 450 + Math.random() * 250, easing: 'ease-out', fill: 'forwards' }).onfinish = () => l.remove();
+  }
+}
+function confetti(t, colors) {
+  const T = MAP.territories[t];
+  for (let k = 0; k < 18; k++) {
+    const r = svgEl('rect', { x: T.x, y: T.y, width: 6, height: 9, fill: colors[k % colors.length], rx: 1 });
+    const dx = (Math.random() - .5) * 140, dy = -40 - Math.random() * 70;
+    r.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 1 }, { transform: `translate(${dx * .6}px,${dy}px) rotate(${Math.random() * 360}deg)`, opacity: 1, offset: .45 }, { transform: `translate(${dx}px,${dy + 110}px) rotate(${Math.random() * 720}deg)`, opacity: 0 }], { duration: 1400, easing: 'ease-out', fill: 'forwards' }).onfinish = () => r.remove();
+  }
+}
+function flood(t, color) {
+  const T = MAP.territories[t];
+  const p = svgEl('path', { d: T.d, fill: color, opacity: .9 });
+  p.style.transformOrigin = `${T.x}px ${T.y}px`;
+  p.animate([{ transform: 'scale(.1)', opacity: .95 }, { transform: 'scale(1)', opacity: .7, offset: .6 }, { transform: 'scale(1)', opacity: 0 }], { duration: 1100, easing: 'ease-out', fill: 'forwards' }).onfinish = () => p.remove();
+  const f = svgEl('text', { x: T.x + 4, y: T.y - 18, 'font-size': 30, 'text-anchor': 'middle' }); f.textContent = '🚩';
+  f.animate([{ transform: 'translateY(-60px) scale(.4)', opacity: 0 }, { transform: 'translateY(0) scale(1.15)', opacity: 1, offset: .5 }, { transform: 'translateY(0) scale(1)', opacity: 1, offset: .85 }, { transform: 'translateY(-6px) scale(1)', opacity: 0 }], { duration: 1900, easing: 'ease-out', fill: 'forwards' }).onfinish = () => f.remove();
+}
+function charge(from, to, color, n = 3, icon = null) {
+  const A = MAP.territories[from], B = MAP.territories[to];
+  for (let k = 0; k < n; k++) {
+    const off = (k - (n - 1) / 2) * 12;
+    const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L * off, ny = dx / L * off;
+    const g = svgEl('g', {});
+    if (icon) { const t = svgEl('text', { x: 0, y: 6, 'font-size': 18, 'text-anchor': 'middle' }, g); t.textContent = icon; }
+    else { svgEl('circle', { cx: 0, cy: 0, r: 6, fill: color, stroke: '#fff', 'stroke-width': 1.5 }, g); svgEl('path', { d: 'M-3 -10 L3 -10 L0 -16Z', fill: '#ddd' }, g); }
+    g.animate([{ transform: `translate(${A.x + nx}px,${A.y + ny}px)`, opacity: 0 }, { transform: `translate(${A.x + nx}px,${A.y + ny}px)`, opacity: 1, offset: .1 }, { transform: `translate(${B.x + nx * .3}px,${B.y + ny * .3}px)`, opacity: 1, offset: .9 }, { transform: `translate(${B.x}px,${B.y}px)`, opacity: 0 }],
+      { duration: 700, delay: k * 90, easing: 'cubic-bezier(.5,0,.8,.6)', fill: 'forwards' }).onfinish = () => g.remove();
+  }
+}
+function sailShip(from, to, done) {
+  const A = MAP.territories[from], B = MAP.territories[to];
+  const mx = (A.x + B.x) / 2 + (B.y - A.y) * .25, my = (A.y + B.y) / 2 - (B.x - A.x) * .25;
+  const trail = svgEl('path', { d: `M${A.x},${A.y} Q${mx},${my} ${B.x},${B.y}`, fill: 'none', stroke: '#e3f2fd', 'stroke-width': 3, 'stroke-dasharray': '3 9', opacity: .8 });
+  const sh = svgEl('text', { x: 0, y: 0, 'font-size': 30, 'text-anchor': 'middle' }); sh.textContent = '⛵';
+  const t0 = performance.now(), D = 1400;
+  const step = now => {
+    const k = Math.min(1, (now - t0) / D), u = 1 - k;
+    const x = u * u * A.x + 2 * u * k * mx + k * k * B.x, y = u * u * A.y + 2 * u * k * my + k * k * B.y;
+    sh.setAttribute('transform', `translate(${x},${y + 8}) rotate(${Math.sin(now / 120) * 8})`);
+    if (k < 1) requestAnimationFrame(step); else { trail.animate([{ opacity: .8 }, { opacity: 0 }], { duration: 500 }).onfinish = () => trail.remove(); sh.remove(); done && done(); }
+  };
+  requestAnimationFrame(step);
+}
+function airRaid(a) {
+  const A = MAP.territories[a.from], B = MAP.territories[a.to];
+  const ang = Math.atan2(B.y - A.y, B.x - A.x);
+  [[0, 0], [-22, -16], [-22, 16]].forEach(([bx, by], k) => {
+    const ox = Math.cos(ang) * bx - Math.sin(ang) * by, oy = Math.sin(ang) * bx + Math.cos(ang) * by;
+    const shadow = svgEl('ellipse', { cx: 0, cy: 0, rx: 10, ry: 4, fill: '#000', opacity: .25 });
+    const e = svgEl('text', { x: 0, y: 0, 'font-size': 26, 'text-anchor': 'middle' }); e.textContent = '🦅';
+    const kf = (dy) => [{ transform: `translate(${A.x + ox - Math.cos(ang) * 120}px,${A.y + oy - Math.sin(ang) * 120 + dy}px)` }, { transform: `translate(${B.x + ox + Math.cos(ang) * 120}px,${B.y + oy + Math.sin(ang) * 120 + dy}px)` }];
+    e.animate(kf(-30), { duration: 1500, delay: k * 80, easing: 'linear', fill: 'forwards' }).onfinish = () => e.remove();
+    shadow.animate(kf(10), { duration: 1500, delay: k * 80, easing: 'linear', fill: 'forwards' }).onfinish = () => shadow.remove();
+  });
+  for (let k = 0; k < Math.max(1, a.kills); k++) setTimeout(() => {
+    const ex = svgEl('text', { x: B.x + (Math.random() - .5) * 30, y: B.y + (Math.random() - .5) * 20, 'font-size': 30, 'text-anchor': 'middle' }); ex.textContent = a.kills ? '💥' : '💨';
+    ex.animate([{ transform: 'scale(.2)', opacity: 1 }, { transform: 'scale(1.3)', opacity: 1, offset: .4 }, { transform: 'scale(1.6)', opacity: 0 }], { duration: 700, fill: 'forwards' }).onfinish = () => ex.remove();
+    if (a.kills) { burst(a.to, '#ff9800'); shake(4, 250); }
+  }, 650 + k * 260);
+  if (a.shot) setTimeout(() => { const f = svgEl('text', { x: B.x, y: B.y - 30, 'font-size': 26, 'text-anchor': 'middle' }); f.textContent = '🪶'; f.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 1 }, { transform: 'translate(30px,90px) rotate(400deg)', opacity: 0 }], { duration: 1200, fill: 'forwards' }).onfinish = () => f.remove(); }, 1100);
+}
+function dragonFire(t) {
+  const T = MAP.territories[t];
+  for (let k = 0; k < 9; k++) setTimeout(() => {
+    const f = svgEl('text', { x: T.x - 120 + k * 14, y: T.y - 80 + k * 9, 'font-size': 20 + k * 1.5, 'text-anchor': 'middle' }); f.textContent = '🔥';
+    f.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'scale(1.1)', offset: .3 }, { opacity: 0, transform: 'scale(1.6) translateY(-14px)' }], { duration: 800, fill: 'forwards' }).onfinish = () => f.remove();
+  }, 520 + k * 45);
+}
+function eliminationFx(name) {
+  const o = document.createElement('div'); o.className = 'elimfx'; o.innerHTML = `<div>💀</div><b>${esc(name)}</b><span>è stato eliminato</span>`;
+  document.body.appendChild(o);
+  o.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .75 }, { opacity: 0 }], { duration: 2600, fill: 'forwards' }).onfinish = () => o.remove();
+  shake(10, 600);
+}
+
+// marcatori delle battaglie in corso (freccia animata + spade sul bersaglio)
+const battleMarks = {};
+function syncBattleMarks() {
+  const live = new Set((S.battles || []).map(b => b.id));
+  for (const id of Object.keys(battleMarks)) if (!live.has(+id)) { battleMarks[id].remove(); delete battleMarks[id]; }
+  for (const bt of S.battles || []) {
+    if (battleMarks[bt.id]) { battleMarks[bt.id].classList.toggle('ready', bt.stage === 'roll'); continue; }
+    const A = MAP.territories[bt.from], B = MAP.territories[bt.to], col = COLORS[S.players[bt.attacker].color];
+    const g = svgEl('g', { class: 'bmark' }, $('#bmarks'));
+    const mx = (A.x + B.x) / 2 - (B.y - A.y) * .2, my = (A.y + B.y) / 2 + (B.x - A.x) * .2;
+    svgEl('path', { d: `M${A.x},${A.y} Q${mx},${my} ${B.x},${B.y}`, fill: 'none', stroke: '#000', 'stroke-width': 9, opacity: .35 }, g);
+    svgEl('path', { d: `M${A.x},${A.y} Q${mx},${my} ${B.x},${B.y}`, fill: 'none', stroke: col, 'stroke-width': 5, 'stroke-dasharray': '12 8', class: 'ghostline' }, g);
+    const ring = svgEl('circle', { cx: B.x, cy: B.y, r: 26, fill: 'none', stroke: '#ff5252', 'stroke-width': 4, class: 'bring' }, g);
+    ring.style.transformOrigin = `${B.x}px ${B.y}px`;
+    const sw = svgEl('text', { x: B.x, y: B.y - 30, 'font-size': 26, 'text-anchor': 'middle', class: 'bswords' }, g); sw.textContent = bt.naval ? '⛵' : '⚔️';
+    sw.style.transformOrigin = `${B.x}px ${B.y - 38}px`;
+    battleMarks[bt.id] = g;
+  }
+}
+
+// eventi -> suoni, animazioni, narrazione
+const FX = {
+  declare(bt) {
+    const v = { a: S.players[bt.attacker].name, d: S.players[bt.defender].name, t: tname(bt.to) };
+    if (bt.naval) { Audio.play('waves'); setTimeout(() => Audio.play('horn'), 300); }
+    else if (bt.blitz) { Audio.play('horn', true); Audio.play('drums', true); }
+    else { Audio.play('drums'); setTimeout(() => Audio.play('horn'), 150); }
+    if (bt.defender === S.me) { Audio.play('alarm'); Narrator.say(fill(pickL(NARR.underAttack), v), { prio: 3 }); }
+    else if (bt.attacker !== S.me) Narrator.say(fill(pickL(bt.naval ? NARR.declareNaval : bt.blitz ? NARR.declareBlitz : NARR.declare), v), { prio: 2 });
+  },
+  result(a) {
+    const P = S.players, col = COLORS[P[a.attacker].color];
+    const v = { a: P[a.attacker].name, d: P[a.defender].name, t: tname(a.to), n: a.lostA };
+    const play = () => {
+      charge(a.from, a.to, col, Math.min(4, 1 + Math.ceil(a.nRolls / 2)));
+      Audio.play('charge');
+      setTimeout(() => {
+        Audio.play('clash', Math.min(6, 2 + a.nRolls));
+        sparks(a.to); if (a.lostA) sparks(a.from, '#ff8a80', 6);
+        if (a.lostA + a.lostD >= 6) shake(8, 500);
+      }, 600);
+      setTimeout(() => {
+        if (a.conquered) {
+          flood(a.to, col); confetti(a.to, [col, '#ffe066', '#fff']); Audio.play('win');
+          Narrator.say(fill(pickL(a.lostA + a.lostD >= 8 ? NARR.conquerBig : NARR.conquer), v), { prio: 2 });
+        } else {
+          Audio.play(a.lostA > a.lostD ? 'lose' : 'hit');
+          if (a.nRolls > 1 || a.lostA >= 3) Narrator.say(fill(pickL(a.lostA >= 6 ? NARR.disaster : a.lostA > a.lostD ? NARR.repelled : NARR.bloody), v), { prio: a.lostA >= 6 ? 2 : 1 });
+        }
+      }, 1100);
+    };
+    if (a.naval) { Audio.play('cannon', 2); sailShip(a.from, a.to, play); } else play();
+  },
+  air(a) {
+    const v = { a: S.players[a.by].name, t: tname(a.to) };
+    Audio.play('wings'); airRaid(a);
+    setTimeout(() => Audio.play('bomb', a.kills), 500);
+    if (a.shot) setTimeout(() => Audio.play('crash'), 1100);
+    if (a.kills < 3) Narrator.say(fill(pickL(a.shot ? NARR.airShot : NARR.air), v), { prio: 1 });
+  },
+  dragon(d) { Audio.play('roar'); dragonFire(d.to); setTimeout(() => Audio.play('dragon'), 500); },
+  special(sp) { const v = { a: S.players[sp.by].name, t: tname(sp.to) }; Audio.play(sp.kind === 'mago' ? 'magic' : 'stone'); Narrator.say(fill(pickL(NARR[sp.kind]), v), { prio: 0, voice: sp.by !== S.me }); },
+  myTurn() { Narrator.say(pickL(NARR.myTurn), { prio: 2, banner: false }); },
+  eliminated(name) { Audio.play('gong'); eliminationFx(name); },
+};
 
 /* =========================================================================
    PROFILO, CORONE E ARMERIA
@@ -1123,18 +1355,19 @@ function renderShop() {
 /* ---------- telecamera sulle battaglie ---------- */
 let seenBattle = 0;
 function battleCamera() {
+  syncBattleMarks();
   const bts = (S.battles || []).filter(b => b.id > seenBattle);
   if (!bts.length) return;
   seenBattle = Math.max(...bts.map(b => b.id));
   const bt = bts[bts.length - 1];
+  FX.declare(bt);
   if (bt.attacker === S.me) return;
   if (prefs.autoCam !== false) {
     const A = MAP.territories[bt.from], B = MAP.territories[bt.to];
     zoomToBox(Math.min(A.x, B.x), Math.min(A.y, B.y), Math.max(A.x, B.x), Math.max(A.y, B.y));
   }
   flashTerr(bt.to); burst(bt.to, '#ff5252');
-  if (bt.defender === S.me) { vib([120, 60, 120, 60, 200]); Audio.play('hit'); toast(`🚨 ${S.players[bt.attacker].name} ti attacca a ${tname(bt.to)}!`, 3500); }
-  else if (bt.stage === 'betting' && bt.watchers.includes(S.me)) Audio.play('news');
+  if (bt.defender === S.me) vib([120, 60, 120, 60, 200]);
 }
 function specialFx() {
   const fresh = at => at && Date.now() - (at - (S.serverNow - S._recv)) < 5000;
@@ -1142,9 +1375,8 @@ function specialFx() {
   if (a && a.at !== seen.air) {
     if (seen.air && fresh(a.at)) {
       const A = MAP.territories[a.from], B = MAP.territories[a.to];
-      const e = svgEl('text', { x: 0, y: 0, 'font-size': 34, 'text-anchor': 'middle' }); e.textContent = '🦅';
-      e.animate([{ transform: `translate(${A.x}px,${A.y}px)` }, { transform: `translate(${B.x}px,${B.y - 10}px)` }], { duration: 900, easing: 'ease-in', fill: 'forwards' }).onfinish = () => e.remove();
-      setTimeout(() => { burst(a.to, '#ff9800', true); if (a.kills) floatText(a.to, '💥 −' + a.kills, '#ffb347'); if (a.shot) floatText(a.from, '🦅 abbattuto!', '#ff8a80', -40); Audio.play('dragon'); }, 850);
+      FX.air(a);
+      setTimeout(() => { if (a.kills) floatText(a.to, '💥 −' + a.kills, '#ffb347'); if (a.shot) floatText(a.to, '🦅 abbattuto!', '#ff8a80', -40); }, 1300);
       const D = $('#dice');
       D.innerHTML = `<div>🦅 Attacco aereo di <b>${esc(S.players[a.by].name)}</b> su ${esc(tname(a.to))}</div><div class="drow">${a.dice.map(v => `<div class="die ${v >= 4 ? 'a win' : v === 1 ? 'd' : 'a x'}">${v}</div>`).join('')}</div><div>${a.kills} armate distrutte${a.shot ? ' · squadriglia abbattuta!' : ''}</div>`;
       D.classList.remove('on'); void D.offsetWidth; D.classList.add('on'); clearTimeout(showDice.h); showDice.h = setTimeout(() => D.classList.remove('on'), 3200);
@@ -1154,7 +1386,7 @@ function specialFx() {
   }
   const sp = S.lastSpecial;
   if (sp && sp.at !== seen.spec) {
-    if (seen.spec && fresh(sp.at)) { floatText(sp.to, sp.kind === 'mago' ? '🧙 +4' : '🗿', '#b388ff', -36); burst(sp.to, '#b388ff'); Audio.play('win'); }
+    if (seen.spec && fresh(sp.at)) { floatText(sp.to, sp.kind === 'mago' ? '🧙 +4' : '🗿', '#b388ff', -36); burst(sp.to, '#b388ff'); sparks(sp.to, '#b388ff', 12); FX.special(sp); }
     seen.spec = sp.at || 1;
   }
   if (!seen.air) seen.air = 1; if (!seen.spec) seen.spec = 1;
@@ -1168,7 +1400,7 @@ function runNews() {
   const list = S.news || [];
   const maxId = list.length ? list[list.length - 1].id : 0;
   if (seenNewsId === null) { seenNewsId = maxId; return; }
-  for (const n of list) if (n.id > seenNewsId) newsQueue.push(n);
+  for (const n of list) if (n.id > seenNewsId) { newsQueue.push(n); Narrator.say(n.msg, { banner: false, prio: 2 }); }
   seenNewsId = Math.max(seenNewsId, maxId);
   if (!newsShowing) showNextNews();
 }
@@ -1176,8 +1408,9 @@ function showNextNews() {
   const n = newsQueue.shift(); const el = $('#news');
   if (!n) { newsShowing = false; el.classList.remove('on'); return; }
   newsShowing = true; el.textContent = n.msg; el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
-  Audio.play('news');
-  setTimeout(showNextNews, newsQueue.length > 2 ? 2200 : 4200);
+  el.classList.toggle('narr', n.msg.startsWith('🎙️'));
+  if (!n.msg.startsWith('🎙️')) Audio.play('news');
+  setTimeout(showNextNews, newsQueue.length > 2 ? 1800 : 3600);
 }
 const seenKey = () => 'eld_seen_' + S.code;
 let lastSeenSave = 0, recapChecked = false, hiddenAt = 0;
@@ -1275,6 +1508,7 @@ function renderDrawer() {
     const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     h = `<label class="check"><input type="checkbox" id="oSfx" ${prefs.sfx ? 'checked' : ''}><span>🔊 Effetti sonori</span></label>
       <label class="check"><input type="checkbox" id="oMusic" ${prefs.music ? 'checked' : ''}><span>🎵 Musica di sottofondo</span></label>
+      <label class="check"><input type="checkbox" id="oVoice" ${prefs.voice !== false ? 'checked' : ''}><span>🎙️ Narratore a voce<small>Annuncia battaglie, conquiste e imprese</small></span></label>
       <label class="check"><input type="checkbox" id="oCam" ${prefs.autoCam !== false ? 'checked' : ''}><span>🎥 Porta la mappa sulle battaglie</span></label>
       <div class="box"><b>🔔 Notifiche "è il tuo turno"</b>
         <span class="muted">${pushOk ? (S.hasPush ? 'Attive su questo dispositivo: ti avvisiamo anche a schermo spento.' : 'Ricevi un avviso quando tocca a te, anche con il telefono bloccato.') : (isIOS ? 'Su iPhone funzionano solo dopo aver aggiunto il gioco alla schermata Home (Condividi ⬆️ → Aggiungi alla schermata Home).' : 'Questo browser non supporta le notifiche.')}</span>
@@ -1295,6 +1529,7 @@ function renderDrawer() {
   on('oTut', openTutorial);
   on('oHome', () => { location.href = location.pathname; });
   const sfx = B.querySelector('#oSfx'); if (sfx) sfx.onchange = () => { prefs.sfx = sfx.checked; store.set('eld_prefs', prefs); };
+  const ov = B.querySelector('#oVoice'); if (ov) ov.onchange = () => { prefs.voice = ov.checked; store.set('eld_prefs', prefs); if (ov.checked) Narrator.say('Il narratore è con voi, comandanti!', { banner: false, prio: 3 }); else try { speechSynthesis.cancel(); } catch {} };
   const oc = B.querySelector('#oCam'); if (oc) oc.onchange = () => { prefs.autoCam = oc.checked; store.set('eld_prefs', prefs); };
   const mu = B.querySelector('#oMusic'); if (mu) mu.onchange = () => { prefs.music = mu.checked; store.set('eld_prefs', prefs); Audio.unlock(); Audio.music(prefs.music); };
 }
@@ -1386,7 +1621,7 @@ socket.on('state', st => {
   const nowMine = MY();
   if (!nowMine || !prevMine || (prev.turnNo !== S.turnNo) || (prev.active || []).join() !== (S.active || []).join()) { if (!(nowMine && prevMine)) clearSel(); }
   if (nowMine) planMode = false;
-  if (nowMine && nowMine.phase !== 'done' && (!prevMine || prev.turnNo !== S.turnNo || (prev.active || []).join() !== (S.active || []).join())) { toast(S.teamSim ? '⚔️ Tocca alla tua squadra!' : '⚔️ È il tuo turno!'); vib(200); Audio.play('turn'); ghosts = {}; }
+  if (nowMine && nowMine.phase !== 'done' && (!prevMine || prev.turnNo !== S.turnNo || (prev.active || []).join() !== (S.active || []).join())) { toast(S.teamSim ? '⚔️ Tocca alla tua squadra!' : '⚔️ È il tuo turno!'); vib(200); Audio.play('turn'); FX.myTurn(); ghosts = {}; }
   if (prev && S.phase === 'muster' && prev.phase !== 'muster' && S.muster?.[S.me]) { toast('⚡ Tutti schierano i rinforzi!'); vib(120); Audio.play('turn'); }
   if (prev && S.phase === 'setup' && S.settings.placement === 'turni' && S.current === S.me && prev.current !== S.me) { Audio.play('turn'); vib(120); }
   if (prev && prev.phase === 'lobby' && S.phase === 'setup') Audio.play('fanfare');
@@ -1401,7 +1636,7 @@ socket.on('state', st => {
   seen.bet = Math.max(seen.bet || 0, ...(S.betResults || []).map(b => b.at), 0);
   if (!prev && S.code) { loadPlan(); seenBattle = Math.max(0, ...(S.battles || []).map(b => b.id - 1)); }
   const elim = S.log.filter(l => l.msg.startsWith('☠')).length;
-  if (prev && elim > (seen.elim || 0)) Audio.play('lose');
+  if (prev && elim > (seen.elim || 0)) { const last = S.log.filter(l => l.msg.startsWith('☠')).slice(-1)[0]; const nm = last ? last.msg.replace(/^☠ /, '').split(' è stato')[0] : ''; FX.eliminated(nm); }
   seen.elim = elim;
   render();
   if (!recapChecked && S.phase !== 'lobby' && MAP) setTimeout(checkRecap, 600);

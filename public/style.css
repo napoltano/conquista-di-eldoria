@@ -199,3 +199,14 @@ th{color:var(--muted);font-weight:600}
 .armitem b{font-size:12px}
 .armitem span{color:var(--gold);font-size:12px}
 .armitem.eq{border-color:var(--gold)}
+
+#news.narr{background:linear-gradient(160deg,#1d2a44f2,#101a2ef2);border-color:#6b8cd9;color:#e3ecff;font-family:Inter,sans-serif;font-weight:600}
+.bring{animation:bring 1s ease-out infinite}
+@keyframes bring{from{transform:scale(.6);opacity:1}to{transform:scale(1.6);opacity:0}}
+.bswords{animation:bsw .8s ease-in-out infinite alternate}
+@keyframes bsw{from{transform:rotate(-12deg) scale(1)}to{transform:rotate(12deg) scale(1.15)}}
+.bmark.ready .bswords{animation-duration:.25s}
+.elimfx{position:fixed;inset:0;z-index:65;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:radial-gradient(circle,#000a 0%,#000d 70%);color:#fff;pointer-events:none;font-family:Cinzel,serif}
+.elimfx div{font-size:90px;animation:pop .4s}
+.elimfx b{font-size:26px}
+.elimfx span{color:var(--muted);font-family:Inter,sans-serif}
