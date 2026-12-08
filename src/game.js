@@ -107,6 +107,15 @@ const DEFAULT_SETTINGS = {
   teamTurns: true,       // in squadra i compagni giocano il turno contemporaneamente
   shop: true,            // bottega con truppe speciali comprate con l'oro
   betSeconds: 30,        // finestra di scommesse prima di ogni nuova battaglia
+  events: true,          // eventi straordinari (5% a ogni turno)
+};
+const EVENT_CHANCE = Number(process.env.EVENT_CHANCE || 0.05), EVENT_ROUNDS = 3;
+const EVENTS = {
+  kraken:   { name: 'Il Kraken', icon: '🐙', desc: 'Un mostro degli abissi assale le coste e trascina in fondo al mare soldati e galeoni.', strike: 2, final: 'Il Kraken affonda tutti i galeoni dei difensori e divora altre 3 armate per territorio.', sound: 'kraken' },
+  eruzione: { name: 'Eruzione vulcanica', icon: '🌋', desc: 'Il vulcano si risveglia: lava e cenere si abbattono sui territori vicini.', strike: 2, final: 'L\'esplosione finale lascia una sola armata nel cuore dell\'eruzione.', sound: 'eruption' },
+  maremoto: { name: 'Maremoto', icon: '🌊', desc: 'Onde gigantesche si abbattono sulle coste di un regno.', strike: 1, final: 'L\'ultima onda spazza via altre 3 armate per territorio.', sound: 'tsunami' },
+  peste:    { name: 'La Peste Nera', icon: '☠️', desc: 'Un morbo misterioso decima le armate di un intero regno.', strike: 1, final: 'Il morbo si estende al regno vicino e colpisce anche lì.', sound: 'plague' },
+  drago:    { name: 'Drago selvaggio', icon: '🐲', desc: 'Un drago antico, senza padrone, brucia i territori più ricchi.', strike: 2, final: 'Il drago incendia il territorio più forte della zona, lasciandogli una sola armata.', sound: 'wilddragon' },
 };
 const SHOP = {
   grifoni: { name: 'Squadriglia di Grifoni', icon: '🦅', price: 60, desc: 'Attacco aereo fino a gittata 340: 3 dadi, ogni 4+ distrugge un\'armata. Un 1 abbatte la squadriglia. Non conquista.' },
@@ -227,7 +236,7 @@ class Game {
     if (s.placement && ['turni', 'simultaneo'].includes(s.placement)) this.settings.placement = s.placement;
     if (s.map && MAP_LIST.some(m => m.id === s.map)) { this.settings.map = s.map; this.rebind(); }
     if (s.turnSeconds !== undefined) { this.settings.turnSeconds = Math.max(0, Math.min(600, Number(s.turnSeconds) || 0)); this.settings.timerTouched = true; }
-    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns', 'shop']) if (s[k] !== undefined) this.settings[k] = !!s[k];
+    for (const k of ['defenderDice', 'escalating', 'longFortify', 'factions', 'teamTurns', 'shop', 'events']) if (s[k] !== undefined) this.settings[k] = !!s[k];
     if (s.betSeconds !== undefined && [0, 10, 20, 30].includes(Number(s.betSeconds))) this.settings.betSeconds = Number(s.betSeconds);
     if (s.simReinforce !== undefined) { this.settings.simReinforce = !!s.simReinforce; this.settings.simTouched = true; }
     if (s.teams !== undefined) {
@@ -282,6 +291,7 @@ class Game {
     this.golems = {};
     this.bets = []; this.betResults = [];
     this.alliances = []; this.proposals = []; this.infamy = {}; this.allyEvents = []; this.peace = null;
+    this.event = null; this.paused = null;
     // ordine dei turni: per giocatore, oppure per squadra se i compagni giocano insieme
     this.teamSim = !!(T && this.settings.teamTurns);
     this.units = this.teamSim ? [...new Set(this.players.map(p => p.team))] : this.players.map((_, i) => i);
@@ -435,6 +445,7 @@ class Game {
     this.players.forEach(p => { if ((p.gold ?? 100) < 10) p.gold = (p.gold || 0) + 10; });
     this.allianceRound();
     if (this.phase === 'over') return;
+    this.eventRound();
     if (this.settings.simReinforce) return this.startMuster();
     this.startUnit();
   }
@@ -489,6 +500,7 @@ class Game {
     // salta le unità senza giocatori vivi (a fine elenco inizia un nuovo giro)
     if (!this.unitMembers(this.units[this.unitIdx]).length) return this.nextUnit();
     const members = this.unitMembers(this.units[this.unitIdx]);
+    this.maybeSpawnEvent();
     this.phase = 'turn';
     this.active = members;
     this.current = members[0];
@@ -986,6 +998,11 @@ class Game {
       this.addNews('continent', { p: 'l\'alleanza di ' + this.peace.map(k => this.nameOf(k)).join(' e '), c: 'Eldoria in pace' });
       this.bump(true); return true;
     }
+    if (this.final) {
+      const top = T ? this.final.teams[0] : this.final.players[0];
+      this.addLog(T ? `🏁 Classifica finale: vince la Squadra ${top.team} con ${top.terr} territori.` : `🏁 Classifica finale: vince ${top.name} con ${top.terr} territori e ${top.armies} armate.`);
+      this.bump(true); return true;
+    }
     this.addLog(T
       ? `🏆 Vince la Squadra ${this.players[i].team}: ${this.players.filter(p => p.team === this.players[i].team).map(p => p.name).join(', ')}!`
       : `🏆 ${this.nameOf(i)} ha vinto! Obiettivo: ${objectiveText(this.players[i].objective, this.colorsById, this.M)}`);
@@ -1001,6 +1018,161 @@ class Game {
     this.addLog(`${this.players[i].name} ha abbandonato: ora gioca un bot al suo posto.`);
     this.bump();
     return { ok: true };
+  }
+
+  // ------------- pausa e fine anticipata -------------
+  pause(id) {
+    const i = this.idx(id);
+    if (!['setup', 'muster', 'turn'].includes(this.phase)) return this.err('Non c\'è nessuna partita in corso.');
+    if (this.paused) return this.err('La partita è già in pausa.');
+    this.paused = { by: i, at: Date.now() };
+    this.addLog(`⏸️ ${this.nameOf(i)} mette in pausa la partita.`);
+    this.bump(); return { ok: true };
+  }
+  resume(id) {
+    const i = this.idx(id);
+    if (!this.paused) return this.err('La partita non è in pausa.');
+    const d = Date.now() - this.paused.at;
+    this.turnStartedAt += d;
+    for (const b of this.battles || []) { b.at += d; b.closesAt += d; if (b.rollSince) b.rollSince += d; }
+    for (const p of this.proposals || []) p.at += d;
+    this.paused = null;
+    this.addLog(`▶️ ${this.nameOf(i)} riprende la partita.`);
+    this.bump(); return { ok: true };
+  }
+  standings() {
+    const T = this.settings.teams;
+    const rows = this.players.map((p, i) => ({ i, name: p.name, team: p.team, alive: p.alive, terr: this.owner ? this.terrCount(i) : 0, armies: this.owner ? this.armies.reduce((s, a, t) => s + (this.owner[t] === i ? a : 0), 0) : 0 }));
+    rows.forEach(r => { r.score = r.terr * 10 + r.armies; });
+    if (T) {
+      const teams = {};
+      for (const r of rows) { const t = teams[r.team] ||= { team: r.team, terr: 0, armies: 0, score: 0, members: [] }; t.terr += r.terr; t.armies += r.armies; t.score += r.score; t.members.push(r.i); }
+      return { players: rows.sort((a, b) => b.score - a.score), teams: Object.values(teams).sort((a, b) => b.score - a.score) };
+    }
+    return { players: rows.sort((a, b) => b.score - a.score) };
+  }
+  endNow(id) {
+    const i = this.idx(id);
+    if (!['setup', 'muster', 'turn'].includes(this.phase)) return this.err('Non c\'è nessuna partita in corso.');
+    const st = this.standings();
+    this.final = st;
+    this.paused = null;
+    this.addLog(`🏁 ${this.nameOf(i)} termina la partita. Vince chi controlla più territori.`);
+    if (this.settings.teams) this.win(st.teams[0].members[0]); else this.win(st.players[0].i);
+    this.bump && this.bump();
+    return { ok: true };
+  }
+
+  // ------------- eventi straordinari -------------
+  maybeSpawnEvent() {
+    if (!this.settings.events || this.event || (this.turnNo || 0) < 2 || this.phase === 'over') return;
+    if (this.rnd() >= EVENT_CHANCE) return;
+    this.spawnEvent();
+  }
+  spawnEvent(kind) {
+    const M = this.M, T = M.MAP.territories;
+    const galleons = this.players.some(p => p.alive && p.items && p.items.galeone > 0);
+    const kinds = ['eruzione', 'maremoto', 'peste', 'drago'];
+    if (M.MAP.seaLinks.length) { kinds.push('kraken'); if (galleons) kinds.push('kraken', 'kraken'); }
+    kind = kind || kinds[Math.floor(this.rnd() * kinds.length)];
+    let area = [], center;
+    const near = (x, y, r) => T.filter(t => Math.hypot(t.x - x, t.y - y) <= r).map(t => t.id);
+    if (kind === 'kraken') {
+      // vicino ai galeoni, se ci sono; altrimenti su una rotta a caso
+      let links = M.MAP.seaLinks;
+      if (galleons) { const owners = new Set(this.players.map((p, k) => (p.alive && p.items && p.items.galeone ? k : -1))); const pref = links.filter(l => owners.has(this.owner[l.a]) || owners.has(this.owner[l.b])); if (pref.length) links = pref; }
+      const l = links[Math.floor(this.rnd() * links.length)];
+      center = { x: (l.x1 + l.x2) / 2, y: (l.y1 + l.y2) / 2 };
+      area = near(center.x, center.y, 260).filter(t => T[t].coastal);
+    } else if (kind === 'maremoto' || kind === 'peste') {
+      const c = M.MAP.continents[Math.floor(this.rnd() * M.MAP.continents.length)];
+      area = c.territories.filter(t => kind === 'peste' || T[t].coastal);
+      center = { x: area.reduce((s, t) => s + T[t].x, 0) / area.length, y: area.reduce((s, t) => s + T[t].y, 0) / area.length };
+      if (kind === 'maremoto') { const k = c.territories.find(t => T[t].coastal); center = k !== undefined ? { x: T[k].x, y: T[k].y } : center; }
+    } else {
+      const t0 = Math.floor(this.rnd() * M.N);
+      center = { x: T[t0].x, y: T[t0].y };
+      area = near(center.x, center.y, kind === 'drago' ? 260 : 200);
+    }
+    if (!area.length) return;
+    const owners = new Set(area.map(t => this.owner[t]));
+    const hp = Math.round(6 + area.length * 0.8 + owners.size);
+    const E = EVENTS[kind];
+    this.event = { id: (this.evSeq = (this.evSeq || 0) + 1), kind, name: E.name, icon: E.icon, desc: E.desc, final: E.final, area, center, hp, maxHp: hp, roundsLeft: EVENT_ROUNDS, contrib: {}, startedAt: Date.now() };
+    this.lastEventNote = { kind: 'start', at: Date.now(), id: this.event.id };
+    this.addLog(`${E.icon} EVENTO STRAORDINARIO: ${E.name}! ${E.desc} Colpisce ${area.length} territori per ${EVENT_ROUNDS} giri: combattilo per difenderti.`);
+    this.news.push({ t: Date.now(), kind: 'event', msg: `${E.icon} ${E.name}! ${E.desc} Avete ${EVENT_ROUNDS} giri per fermarlo.`, id: (this.news.length ? this.news[this.news.length - 1].id : 0) + 1 });
+    this.strikeEvent();
+    this.bump();
+  }
+  strikeEvent(mult = 1) {
+    const ev = this.event; if (!ev) return;
+    const E = EVENTS[ev.kind], losses = {};
+    let targets = ev.area;
+    if (ev.kind === 'drago') targets = ev.area.slice().sort((a, b) => this.armies[b] - this.armies[a]).slice(0, 3);
+    for (const t of targets) {
+      const k = Math.min(E.strike * mult, this.armies[t] - 1);
+      if (k > 0) { this.armies[t] -= k; losses[t] = k; }
+    }
+    if (ev.kind === 'kraken') {
+      for (const k of new Set(ev.area.map(t => this.owner[t]))) { const p = this.players[k]; if (p && p.items && p.items.galeone && this.rnd() < 0.3 * mult) { p.items.galeone--; losses['g' + k] = 1; this.addLog(`🐙 Il Kraken affonda un galeone di ${p.name}!`); } }
+    }
+    this.lastEventStrike = { at: Date.now(), id: ev.id, kind: ev.kind, losses };
+  }
+  eventRound() {
+    const ev = this.event; if (!ev) return;
+    ev.roundsLeft--;
+    if (ev.roundsLeft <= 0) return this.finishEvent(false);
+    this.strikeEvent();
+    this.addLog(`${ev.icon} ${ev.name} colpisce ancora! Restano ${ev.roundsLeft} giri per fermarlo.`);
+  }
+  finishEvent(defeated) {
+    const ev = this.event; if (!ev) return;
+    if (defeated) {
+      const tot = Object.values(ev.contrib).reduce((a, b) => a + b, 0) || 1;
+      for (const [k, v] of Object.entries(ev.contrib)) { const p = this.players[k]; if (p) p.gold = (p.gold || 0) + Math.round(80 * v / tot) + 10; }
+      const hero = Object.entries(ev.contrib).sort((a, b) => b[1] - a[1])[0];
+      this.addLog(`🏆 ${ev.name} è stato sconfitto${hero ? `! Eroe del giorno: ${this.nameOf(+hero[0])}` : ''}. Oro ai combattenti.`);
+      this.news.push({ t: Date.now(), kind: 'event', msg: `🏆 ${ev.name} è sconfitto! ${hero ? this.nameOf(+hero[0]) + ' è l\'eroe di Eldoria.' : ''}`, id: (this.news.length ? this.news[this.news.length - 1].id : 0) + 1 });
+    } else {
+      // colpo finale
+      if (ev.kind === 'kraken') { this.strikeEvent(1.5); for (const k of new Set(ev.area.map(t => this.owner[t]))) { const p = this.players[k]; if (p && p.items) p.items.galeone = 0; } }
+      else if (ev.kind === 'maremoto') this.strikeEvent(3);
+      else if (ev.kind === 'eruzione' || ev.kind === 'drago') {
+        const t = ev.area.slice().sort((a, b) => this.armies[b] - this.armies[a])[0];
+        if (t !== undefined) { const k = this.armies[t] - 1; this.armies[t] = 1; this.lastEventStrike = { at: Date.now(), id: ev.id, kind: ev.kind, losses: { [t]: k } }; }
+      } else if (ev.kind === 'peste') {
+        const c = this.M.MAP.territories[ev.area[0]].continent;
+        const nb = this.M.MAP.continents.find(cc => cc.id !== c && cc.territories.some(t => ev.area.some(u => this.M.ADJ[u].has(t))));
+        const area2 = nb ? nb.territories : ev.area;
+        ev.area = area2; this.strikeEvent(2);
+      }
+      this.addLog(`${ev.icon} ${ev.name} non è stato fermato: ${ev.final}`);
+      this.news.push({ t: Date.now(), kind: 'event', msg: `${ev.icon} Nessuno ha fermato ${ev.name}: ${ev.final}`, id: (this.news.length ? this.news[this.news.length - 1].id : 0) + 1 });
+    }
+    this.lastEventNote = { kind: defeated ? 'defeated' : 'final', at: Date.now(), id: ev.id, ev: { ...ev } };
+    this.event = null;
+  }
+  // combattere l'evento con i dadi da un proprio territorio colpito
+  fightEvent(id, from) {
+    const [i, st] = this.myTp(id);
+    const ev = this.event;
+    if (!ev) return this.err('Non c\'è nessun evento da combattere.');
+    if (!st || !['attack', 'reinforce'].includes(st.phase)) return this.err('Puoi combattere l\'evento durante il tuo turno.');
+    if (!ev.area.includes(from) || this.owner[from] !== i) return this.err('Scegli un tuo territorio colpito dall\'evento.');
+    if (this.armies[from] < 2) return this.err('Servono almeno 2 armate.');
+    const ad = Math.min(3, this.armies[from] - 1), dd = 2;
+    const A = rollN(ad, this.rnd), D = rollN(dd, this.rnd);
+    let dealt = 0, lost = 0;
+    for (let k = 0; k < Math.min(ad, dd); k++) { if (A[k] > D[k]) dealt++; else lost++; }
+    if (ad === 3 && A[2] >= 5) dealt++;   // il terzo dado alto colpisce comunque
+    this.armies[from] -= lost; ev.hp = Math.max(0, ev.hp - dealt);
+    ev.contrib[i] = (ev.contrib[i] || 0) + dealt;
+    this.lastEventFight = { at: Date.now(), id: ev.id, by: i, from, a: A, d: D, dealt, lost, hp: ev.hp };
+    this.addLog(`${ev.icon} ${this.nameOf(i)} combatte ${ev.name} da ${this.tn(from)}: ${dealt} colpi a segno, perde ${lost} armate.`);
+    if (ev.hp <= 0) this.finishEvent(true);
+    this.bump();
+    return { ok: true, dealt, lost };
   }
 
   // ------------- diplomazia: alleanze pubbliche e segrete -------------
@@ -1167,12 +1339,14 @@ class Game {
 
   // ------------- timer -------------
   timeLeft() {
+    if (this.paused) return null;
     const s = this.settings.turnSeconds;
     if (!s || ['lobby', 'over'].includes(this.phase)) return null;
     if (this.phase === 'setup' && this.settings.placement === 'simultaneo') return null;
     return Math.max(0, s * 1000 - (Date.now() - this.turnStartedAt));
   }
   tick() {
+    if (this.paused) return false;
     let changed = false;
     for (const bt of this.battles.slice()) {
       if (bt.stage === 'betting') {
@@ -1214,6 +1388,8 @@ class Game {
       })),
       bets: this.bets || [], betResults: (this.betResults || []).slice(-10),
       peace: this.peace || null, pactRounds: PEACE_ROUNDS,
+      paused: this.paused || null, final: this.final || null,
+      event: this.event, lastEventStrike: this.lastEventStrike, lastEventFight: this.lastEventFight, lastEventNote: this.lastEventNote,
       log: this.log.slice(-60), news: this.news.slice(-30),
       current: this.current, active: this.active, tp: tpPub, turnNo: this.turnNo, teamSim: !!this.teamSim,
       muster: this.muster ? Object.fromEntries(Object.entries(this.muster).map(([k, v]) => [k, { pending: v.pending, ready: v.ready, info: v.info }])) : null,
@@ -1256,4 +1432,4 @@ function trisValue(cards) {
   return 0;
 }
 
-module.exports = { Game, PACTS, SHOP, AIR_RANGE, NAVAL_RANGE, COLORS, FACTIONS, getMap, MAP_LIST, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };
+module.exports = { Game, EVENTS, PACTS, SHOP, AIR_RANGE, NAVAL_RANGE, COLORS, FACTIONS, getMap, MAP_LIST, trisValue, initialArmies, territoryTargets, objectiveText, DEFAULT_SETTINGS };

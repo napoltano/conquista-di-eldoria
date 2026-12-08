@@ -42,6 +42,18 @@ Dal menu 🤝 si propone un patto a un altro giocatore (anche ai bot, che decido
 - Quando un patto pubblico viene stretto o reso pubblico suona la **tromba** e si srotola una **pergamena** per tutti; i firmatari vedono le loro condizioni (bonus e penalità). I patti segreti li vedono solo i due alleati.
 - **Pace di Eldoria** 🕊️: se tutti i giocatori rimasti sono alleati tra loro da almeno 2 giri, la partita finisce e vincono tutti insieme.
 
+### Eventi straordinari 🐙🌋
+Dal secondo giro, all'inizio di ogni turno c'è il **5%** di probabilità che arrivi un evento (si può disattivare nella lobby):
+- 🐙 **Kraken** – colpisce le coste e affonda i galeoni in mare
+- 🌋 **Eruzione**, 🌊 **Maremoto**, ☠️ **Peste**, 🐉 **Drago selvaggio**
+
+L'evento dura **3 giri** e colpisce i territori evidenziati sulla mappa. Chi è colpito può combatterlo nel suo turno (⚔️ Combatti: 3 dadi contro 2) per abbassargli la vita. Se viene sconfitto, l'oro va diviso fra chi ha combattuto; se no, alla fine scatena un colpo finale devastante.
+
+### Pausa, fine partita e cronaca parlante ⏸️🔊
+- ⏸️ **Pausa** dal menu ⚙️: ferma timer, scommesse e bot per tutti. Chiunque può riprendere.
+- 🏁 **Termina ora** (solo l'host): chiude la partita così com'è. Vince chi ha più territori (a parità, più armate) e compare la classifica finale.
+- 🔊 **Ascolta** nella cronaca: il cronista legge ad alta voce le ultime imprese, la classifica e l'evento in corso.
+
 ### Meno attese quando si è in tanti ⚡
 - **Rinforzi simultanei**: a inizio giro tutti schierano insieme, poi si attacca a turno (attivi in automatico da 7 giocatori in su).
 - **Turni di squadra simultanei**: i compagni giocano il turno contemporaneamente. Con 12 giocatori in 3 squadre un giro dura 3 turni invece di 12.
@@ -114,6 +126,7 @@ Il piano gratuito di Render spegne il server dopo 15 minuti senza nessuno colleg
 Il primo accesso dopo un periodo di inattività può richiedere circa 30 secondi, il tempo che Render riaccenda il server.
 
 ### Variabili d'ambiente (tutte facoltative)
+- `EVENT_CHANCE` – probabilità di un evento per turno (predefinita 0.05)
 
 | Variabile | A cosa serve |
 |---|---|

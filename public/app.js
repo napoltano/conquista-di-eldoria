@@ -105,6 +105,11 @@ const Audio = (() => {
     stone() { const t = ctx.currentTime; const o = tone(60, t, 0.5, 'triangle', 0.5); o.frequency.exponentialRampToValueAtTime(30, t + 0.4); noise(t, 0.3, 250, 0.4, 0.8); noise(t + 0.08, 0.25, 1200, 0.15, 1.5); },
     gong() { const t = ctx.currentTime; [[98, .3], [147, .15], [196, .12], [261, .08], [311, .06]].forEach(([f, a]) => tone(f, t, 3.2, 'sine', a)); noise(t, 0.2, 400, 0.15, 1); },
     alarm() { const t = ctx.currentTime; for (let k = 0; k < 2; k++) { tone(660, t + k * 0.35, 0.18, 'square', 0.05); tone(880, t + k * 0.35 + 0.17, 0.18, 'square', 0.05); } },
+    kraken() { const t = ctx.currentTime; const o = tone(45, t, 2.2, 'sawtooth', .18); o.frequency.linearRampToValueAtTime(32, t + 2); sfx.waves(); const g = noise(t + .3, 1.5, 180, .35, .5); g.frequency.exponentialRampToValueAtTime(90, t + 1.6); },
+    eruption() { const t = ctx.currentTime; const b = tone(70, t, 1.4, 'sine', .6); b.frequency.exponentialRampToValueAtTime(25, t + 1.2); noise(t, 1.6, 200, .5, .4); for (let k = 0; k < 6; k++) noise(t + .3 + k * .15, .1, 1500 + Math.random() * 1000, .15, 3); },
+    tsunami() { sfx.waves(); const t = ctx.currentTime; const f = noise(t + .4, 2, 300, .45, .4); f.frequency.exponentialRampToValueAtTime(1400, t + 1.8); },
+    plague() { const t = ctx.currentTime; for (let k = 0; k < 3; k++) { [[196, .14], [294, .07], [392, .05], [523, .03]].forEach(([f, a]) => tone(f * 0.98, t + k * 1.0, 2.2, 'sine', a)); } },
+    wilddragon() { sfx.roar(); setTimeout(() => sfx.roar(), 700); },
     trumpet() { const t = ctx.currentTime; [[67, 0, .18], [67, .2, .12], [67, .34, .12], [72, .5, .5], [76, 1.05, .25], [79, 1.32, .9]].forEach(([n, d, len]) => {
         const o = ctx.createOscillator(), o2 = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
         o.type = 'sawtooth'; o2.type = 'square'; o.frequency.value = midi(n); o2.frequency.value = midi(n) * 1.004;
@@ -280,7 +285,7 @@ async function loadMap(id = 'eldoria') {
     <g id="pats" pointer-events="none" opacity=".26">${MAP.territories.map(t => `<path id="pt${t.id}" d="${t.d}" fill="none"/>`).join('')}</g></g>`;
   h += `<g opacity=".8">${MAP.decorations.filter(d => !d.sea).map(d => `<use href="#d-${d.k}" class="deco" x="${d.x - 24 * d.s * .8}" y="${d.y - 20 * d.s * .8}" width="${48 * d.s * .8}" height="${40 * d.s * .8}"/>`).join('')}</g>`;
   h += `<g id="names">${MAP.territories.map(t => `<text class="tname" x="${t.x}" y="${t.y + 25}">${esc(t.name)}</text>`).join('')}</g>`;
-  h += `<g id="range" pointer-events="none"></g><g id="bmarks" pointer-events="none"></g><g id="ghost" pointer-events="none"></g><g id="plan" pointer-events="none"></g><g id="golems" pointer-events="none"></g>`;
+  h += `<g id="evzone" pointer-events="none"></g><g id="range" pointer-events="none"></g><g id="bmarks" pointer-events="none"></g><g id="ghost" pointer-events="none"></g><g id="plan" pointer-events="none"></g><g id="golems" pointer-events="none"></g>`;
   h += `<g id="badges">${MAP.territories.map(t => `<g class="badge" id="b${t.id}" data-t="${t.id}"><path class="tok" d="${shapePath('cerchio', t.x, t.y, 13)}" fill="#fff"/><text x="${t.x}" y="${t.y + 1}">0</text></g>`).join('')}</g><g id="emblems" pointer-events="none"></g>`;
   h += `<g id="fx" pointer-events="none"></g>`;
   $('#map').innerHTML = h;
@@ -577,7 +582,8 @@ const tdist = (a, b) => Math.hypot(MAP.territories[a].x - MAP.territories[b].x, 
 function specialTargets() {
   const out = new Set();
   if (!special || !S.owner) return out;
-  if (special === 'golem' || special === 'mago') S.owner.forEach((o, t) => o === S.me && (special !== 'golem' || !S.golems[t]) && out.add(t));
+  if (special === 'event') { if (S.event) S.event.area.forEach(t => S.owner[t] === S.me && S.armies[t] >= 2 && out.add(t)); }
+  else if (special === 'golem' || special === 'mago') S.owner.forEach((o, t) => o === S.me && (special !== 'golem' || !S.golems[t]) && out.add(t));
   else if (special === 'dragon') S.owner.forEach((o, t) => { if (enemy(t) && [...ADJ[t]].some(mine) && S.armies[t] >= 2) out.add(t); });
   else if (special === 'air') {
     if (sel.src === null) S.owner.forEach((o, t) => o === S.me && out.add(t));
@@ -590,6 +596,7 @@ function specialTargets() {
 }
 async function onSpecial(t) {
   const ok = specialTargets().has(t);
+  if (special === 'event') { if (!ok) return toast('Scegli un tuo territorio colpito con almeno 2 armate.'); special = null; await act('fightEvent', { from: t }); render(); return; }
   if (special === 'golem' || special === 'mago' || special === 'dragon') {
     if (!ok) return toast(special === 'dragon' ? 'Scegli un nemico confinante con almeno 2 armate.' : 'Scegli un tuo territorio.');
     if (special === 'dragon' && allyWith(S.owner[t]) && !confirm(`${pn(S.owner[t])} è tuo alleato: attaccarlo rompe il patto. Vuoi tradirlo?`)) return;
@@ -630,7 +637,7 @@ function render() {
   if (S.phase === 'lobby') return renderLobby();
   if (loadedMap !== (S.mapId || 'eldoria')) { ensureMap(S.mapId); if (!$('#game').classList.contains('on')) show('game'); return; }
   if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); focusMap(); maybeFirstTutorial(); }
-  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); allianceUpdate(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
+  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); allianceUpdate(); drawEventZone(); eventFx(); renderPause(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
 }
 function hideOverlays() { $('#over').classList.remove('on'); $('#defend').classList.remove('on'); }
 
@@ -659,9 +666,9 @@ function renderLobby() {
   $('#lfacs').innerHTML = Object.entries(FACTIONS).map(([id, f]) => `<button class="fac ${me()?.faction === id ? 'sel' : ''}" data-f="${id}"><b>${f.icon} ${esc(f.name)}</b><span>${esc(f.desc)}</span></button>`).join('');
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => act('faction', { faction: b.dataset.f }));
   $('#sMode').value = st.mode; $('#sPlace').value = st.placement; $('#sTimer').value = String(st.turnSeconds); $('#sTeams').value = String(st.teams);
-  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions; $('#sSim').checked = !!st.simReinforce; $('#sShop').checked = st.shop !== false; $('#sBet').value = String(st.betSeconds ?? 30); $('#sTeamTurns').checked = st.teamTurns !== false; $('#lteamturns').style.display = st.teams ? '' : 'none';
+  $('#sDef').checked = st.defenderDice; $('#sEsc').checked = st.escalating; $('#sLong').checked = st.longFortify; $('#sFac').checked = st.factions; $('#sSim').checked = !!st.simReinforce; $('#sShop').checked = st.shop !== false; $('#sEvents').checked = st.events !== false; $('#sBet').value = String(st.betSeconds ?? 30); $('#sTeamTurns').checked = st.teamTurns !== false; $('#lteamturns').style.display = st.teams ? '' : 'none';
   $('#sMode').disabled = !host || !!st.teams;
-  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac', '#sSim', '#sTeamTurns', '#sShop', '#sBet'].forEach(s => $(s).disabled = !host);
+  ['#sPlace', '#sTimer', '#sTeams', '#sDef', '#sEsc', '#sLong', '#sFac', '#sSim', '#sTeamTurns', '#sShop', '#sBet', '#sEvents'].forEach(s => $(s).disabled = !host);
   $('#btnStart').style.display = host ? '' : 'none'; $('#btnBot').style.display = host && S.players.length < 12 ? '' : 'none';
   $('#btnStart').disabled = S.players.length < 2;
   $('#lwait').textContent = host
@@ -677,6 +684,7 @@ $('#sDef').onchange = e => act('settings', { settings: { defenderDice: e.target.
 $('#sEsc').onchange = e => act('settings', { settings: { escalating: e.target.checked } });
 $('#sLong').onchange = e => act('settings', { settings: { longFortify: e.target.checked } });
 $('#sFac').onchange = e => act('settings', { settings: { factions: e.target.checked } });
+$('#sEvents').onchange = e => act('settings', { settings: { events: e.target.checked } });
 $('#sShop').onchange = e => act('settings', { settings: { shop: e.target.checked } });
 $('#sBet').onchange = e => act('settings', { settings: { betSeconds: +e.target.value } });
 $('#sSim').onchange = e => act('settings', { settings: { simReinforce: e.target.checked } });
@@ -797,6 +805,7 @@ function specialsHtml() {
   return b.length ? `<div class="specbar">${b.join('')}</div>` : '';
 }
 const SPEC_HELP = {
+  event: () => '⚔️ Tocca un tuo territorio colpito dall\'evento (almeno 2 armate) per combattere.',
   air: s => s === null ? '🦅 Scegli da quale tuo territorio decollano i grifoni.' : '🦅 Ora tocca un nemico entro la gittata (cerchio): 3 dadi, ogni 4+ distrugge un\'armata.',
   naval: s => s === null ? '⛵ Scegli il porto di partenza: un tuo territorio costiero con almeno 2 armate.' : '⛵ Ora tocca una costa nemica entro la gittata: parte lo sbarco (+1 al dado più alto).',
   dragon: () => '🐉 Tocca un territorio nemico confinante: il drago brucerà metà delle sue armate (max 5).',
@@ -910,6 +919,7 @@ function renderPanel() {
         <div class="btns"><button class="primary" id="fok">Sposta e termina il turno</button><button class="ghost" id="cancel" style="flex:0 0 52px;min-width:0">✕</button></div>`;
     } else h = `<div class="msg">Spostamento (facoltativo, uno solo): tocca un tuo territorio e poi ${S.settings.longFortify || m.faction === 'elfi' ? 'uno tuo collegato' : 'uno tuo confinante'}.</div>${specialsHtml()}<div class="btns"><button class="primary" id="endturn">Termina il turno</button></div>`;
   }
+  if (S.event && ['turn', 'muster'].includes(S.phase) && !special && myPh() !== 'battle') h = eventHtml() + h;
   const off = S.phase === 'turn' ? activeNames().filter(p => !p.bot && !p.autopilot && !p.connected) : [];
   if (isHost() && off.length)
     h += `<div class="btns"><button class="ghost" id="skip">🤖 Fai giocare il bot al posto di ${off.map(p => esc(p.name)).join(', ')} (offline)</button></div>`;
@@ -936,6 +946,8 @@ function renderPanel() {
   on('blitz', () => act('attack', { from: sel.src, to: sel.tgt, blitz: true }));
   on('cancel', () => { clearSel(); special = null; render(); });
   on('cancelBattle', () => act('cancelBattle'));
+  on('evfight', () => act('fightEvent', { from: +P.querySelector('#evfight').dataset.from }));
+  on('evpick', () => { special = 'event'; sel = { src: null, tgt: null }; render(); toast('Tocca un tuo territorio colpito'); });
   on('roll', doRoll);
   on('endatk', () => { clearSel(); act('endAttack'); });
   on('endturn', () => { clearSel(); act('endTurn'); });
@@ -985,6 +997,7 @@ function renderOver() {
   const w = S.players[S.winner], won = S.peace ? S.peace.includes(S.me) : S.winnerTeam ? me().team === S.winnerTeam : S.winner === S.me;
   $('#overbox').innerHTML = `<div class="trophy">${won ? '🏆' : '⚔️'}</div><h2 style="text-align:center">${S.peace ? `🕊️ Pace in Eldoria! Vincono ${S.peace.map(k => esc(pn(k))).join(', ')}` : S.winnerTeam ? `Vince la Squadra ${S.winnerTeam}!` : `${esc(w?.name)} conquista Eldoria!`}</h2>
     <div class="muted" style="text-align:center">${won ? 'Gloria eterna a te!' : 'Sarà per la prossima battaglia.'} Obiettivi svelati:</div>
+    ${S.final ? `<div class="box"><b>🏁 Classifica finale</b><table>${S.final.players.map((r, k) => `<tr><td>${['🥇', '🥈', '🥉'][k] || (k + 1) + '.'}</td><td>${esc(r.name)}</td><td>${r.terr} terr.</td><td>${r.armies} arm.</td></tr>`).join('')}</table></div>` : ''}
     <table>${S.players.map((p, i) => `<tr><td><span class="dot" style="background:${COLORS[p.color]}"></span></td><td><b>${esc(p.name)}</b>${S.settings.teams ? ` <span class="tag">Sq. ${p.team}</span>` : ''}<br><span class="muted">${esc(S.objectives?.[i] || '')}</span></td><td>${p.territories}</td></tr>`).join('')}</table>
     ${(() => { const o = S.players.slice().sort((a, b) => (b.gold || 0) - (a.gold || 0))[0]; return o && o.gold > 100 ? `<div class="box" style="text-align:center">🔮 Miglior oracolo: <b>${esc(o.name)}</b> con ${o.gold} oro</div>` : ''; })()}
     <div class="muted" style="text-align:center">👑 Le corone guadagnate arrivano nel tuo profilo: spendile in Armeria.</div>
@@ -1100,6 +1113,11 @@ const NARR = {
   betrayal: ['Tradimento! {a} pugnala alle spalle il suo alleato {b}!', 'Infamia! {a} rompe il patto e attacca {b}!'],
   dissolved: ['{a} e {b} sciolgono la loro alleanza. Le strade si dividono.'],
   peace: ['Pace in Eldoria! Le spade tornano nei foderi.'],
+  eventStart: ['Catastrofe! {e} si abbatte su Eldoria! Difendetevi entro tre giri.', 'Un evento straordinario: {e}! Chi è colpito deve combattere.'],
+  eventStrike: ['{e} colpisce ancora! Restano {n} giri per fermarlo.'],
+  eventWin: ['Vittoria! {e} è stato respinto. Onore ai difensori!', '{e} è sconfitto! {h} è l\'eroe del giorno.'],
+  eventFail: ['Nessuno ha fermato {e}: la sua furia si abbatte senza pietà.'],
+  eventHit: ['Colpo a segno contro {e}!', 'I difensori resistono e feriscono {e}!'],
   underAttack: ['Allarme! {a} attacca {t}!', 'Ai posti di combattimento: {a} è alle porte di {t}!'],
 };
 const Narrator = (() => {
@@ -1130,7 +1148,8 @@ const Narrator = (() => {
       if (banner) pushNarration(text, prio);
       if (!v || prefs.voice === false || !('speechSynthesis' in window) || document.visibilityState !== 'visible') return;
       if (prio < 2 && q.length >= 1) return;          // non accodare frasi minori
-      if (q.length >= 2) q.splice(0, q.length - 1);   // tieni solo le più recenti
+      if (prio < 3 && q.length >= 2) q.splice(0, q.length - 1);   // tieni solo le più recenti
+      if (q.length > 12) q.splice(0, q.length - 12);
       q.push(text); next();
     },
   };
@@ -1377,6 +1396,101 @@ function bindDiplomacy(B) {
   B.querySelectorAll('[data-dissolve]').forEach(b => b.onclick = () => { if (confirm('Sciogliere l\'alleanza? Non ci sono penalità, ma il patto finisce.')) act('dissolve', { with: b.dataset.dissolve }); });
 }
 
+
+/* =========================================================================
+   EVENTI STRAORDINARI, PAUSA E CRONACA PARLANTE
+   ========================================================================= */
+let EVENTDEF = {};
+fetch('/events.json').then(r => r.json()).then(d => { EVENTDEF = d; }).catch(() => {});
+let seenEv = { note: 0, strike: 0, fight: 0 };
+function drawEventZone() {
+  const g = $('#evzone'); if (!g) return;
+  const ev = S.event;
+  const key = ev ? ev.id + ':' + ev.area.join(',') : '';
+  if (g.dataset.k === key) return; g.dataset.k = key;
+  if (!ev) { g.innerHTML = ''; return; }
+  const col = { kraken: '#4fc3f7', eruzione: '#ff7043', maremoto: '#29b6f6', peste: '#9ccc65', drago: '#ff5252' }[ev.kind] || '#ff5252';
+  g.innerHTML = ev.area.map(t => `<path d="${MAP.territories[t].d}" fill="${col}" fill-opacity=".25" stroke="${col}" stroke-width="3" class="evpulse"/>`).join('') +
+    `<text x="${ev.center.x}" y="${ev.center.y}" font-size="56" text-anchor="middle" class="evicon">${ev.icon}</text>`;
+}
+function eventHtml() {
+  const ev = S.event; if (!ev) return '';
+  const st = MY();
+  const mine = ev.area.filter(t => S.owner[t] === S.me);
+  const canFight = st && ['attack', 'reinforce'].includes(st.phase) && mine.some(t => S.armies[t] >= 2);
+  const best = mine.filter(t => S.armies[t] >= 2).sort((a, b) => S.armies[b] - S.armies[a])[0];
+  return `<div class="evcard ${ev.kind}"><div class="row" style="align-items:center;gap:8px"><span style="font-size:28px">${ev.icon}</span><div style="flex:1"><b>${esc(ev.name)}</b> <span class="muted">· ${ev.roundsLeft} ${ev.roundsLeft === 1 ? 'giro' : 'giri'} rimasti${mine.length ? ` · ti colpisce in ${mine.length} territori` : ''}</span>
+    <div class="hpbar"><i style="width:${Math.max(0, ev.hp / ev.maxHp * 100)}%"></i><span>${ev.hp}/${ev.maxHp}</span></div></div></div>
+    ${canFight ? `<div class="btns"><button class="danger" id="evfight" data-from="${best}">⚔️ Combatti da ${esc(tname(best))} (${S.armies[best]})</button><button class="ghost" id="evpick" style="flex:0 0 auto">Scegli…</button></div>` : mine.length && !st ? '<div class="muted">Potrai combatterlo durante il tuo turno.</div>' : ''}</div>`;
+}
+function eventFx() {
+  const fresh = at => at && Date.now() - (at - (S.serverNow - S._recv)) < 6000;
+  const n = S.lastEventNote;
+  if (n && n.at !== seenEv.note) {
+    if (seenEv.note && fresh(n.at)) {
+      if (n.kind === 'start' && S.event) {
+        const ev = S.event, E = EVENTDEF[ev.kind] || {};
+        Audio.play(E.sound || 'eruption'); shake(10, 700);
+        parchment('event', `${ev.icon} ${ev.name}`, ev.desc, false);
+        (($('#parch .paper button')) || $('#parch .paper')).insertAdjacentHTML($('#parch .paper button') ? 'beforebegin' : 'beforeend', `<div class="pterms">Per ${ev.roundsLeft} giri colpisce i territori evidenziati. Chi è colpito può combatterlo nel suo turno: servono ${ev.hp} colpi per sconfiggerlo. Se nessuno lo ferma: ${esc(ev.final)}</div>`);
+        Narrator.say(fill(pickL(NARR.eventStart), { e: ev.name }), { prio: 3 });
+        if (prefs.autoCam !== false) zoomToBox(ev.center.x - 220, ev.center.y - 160, ev.center.x + 220, ev.center.y + 160);
+        if (ev.area.some(t => S.owner[t] === S.me)) vib([200, 100, 200]);
+      } else if (n.kind === 'defeated') {
+        Audio.play('fanfare'); const hero = Object.entries(n.ev.contrib || {}).sort((a, b) => b[1] - a[1])[0];
+        parchment('public', `🏆 ${n.ev.name} è sconfitto!`, hero ? `Eroe del giorno: ${pn(+hero[0])}` : 'Eldoria è salva', false);
+        Narrator.say(fill(pickL(NARR.eventWin), { e: n.ev.name, h: hero ? pn(+hero[0]) : 'Eldoria' }), { prio: 3 });
+      } else if (n.kind === 'final') {
+        Audio.play((EVENTDEF[n.ev.kind] || {}).sound || 'eruption'); shake(12, 900);
+        Narrator.say(fill(pickL(NARR.eventFail), { e: n.ev.name }), { prio: 3 });
+      }
+    }
+    seenEv.note = n.at;
+  }
+  const k = S.lastEventStrike;
+  if (k && k.at !== seenEv.strike) {
+    if (seenEv.strike && fresh(k.at)) {
+      for (const [t, v] of Object.entries(k.losses)) if (!t.startsWith('g')) { floatText(+t, '−' + v, '#ff8a80'); burst(+t, '#ff5252'); }
+      for (const t of Object.keys(k.losses)) if (t.startsWith('g') && +t.slice(1) === S.me) toast('🐙 Il Kraken ha affondato uno dei tuoi galeoni!', 3500);
+      if (S.event && S.lastEventNote && S.lastEventNote.kind !== 'start') { Audio.play((EVENTDEF[k.kind] || {}).sound || 'eruption'); Narrator.say(fill(pickL(NARR.eventStrike), { e: S.event.name, n: S.event.roundsLeft }), { prio: 1 }); }
+    }
+    seenEv.strike = k.at;
+  }
+  const f = S.lastEventFight;
+  if (f && f.at !== seenEv.fight) {
+    if (seenEv.fight && fresh(f.at)) {
+      const D = $('#dice');
+      D.innerHTML = `<div>${S.event ? S.event.icon : '⚔️'} <b>${esc(pn(f.by))}</b> combatte da ${esc(tname(f.from))}</div><div class="drow">${f.a.map(v => `<div class="die a">${v}</div>`).join('')}<span style="margin:0 6px">vs</span>${f.d.map(v => `<div class="die d" style="background:#6a1b9a">${v}</div>`).join('')}</div><div>Colpi a segno ${f.dealt} · armate perse ${f.lost}</div>`;
+      D.classList.remove('on'); void D.offsetWidth; D.classList.add('on'); clearTimeout(showDice.h); showDice.h = setTimeout(() => D.classList.remove('on'), 2800);
+      Audio.play('clash', 3); sparks(f.from, '#ffe066', 12);
+      if (f.dealt && S.event) floatText(f.from, `💥 ${f.dealt}`, '#ffe066');
+      if (f.dealt >= 2 && S.event) Narrator.say(fill(pickL(NARR.eventHit), { e: S.event.name }), { prio: 0 });
+    }
+    seenEv.fight = f.at;
+  }
+  if (!seenEv.init) { seenEv.init = true; seenEv.note = seenEv.note || 1; seenEv.strike = seenEv.strike || 1; seenEv.fight = seenEv.fight || 1; }
+}
+function renderPause() {
+  const o = $('#pauseov');
+  if (!S.paused) { o.classList.remove('on'); o.dataset.k = ''; return; }
+  o.classList.add('on');
+  const key = S.paused.by + ':' + S.paused.at; if (o.dataset.k === key) return; o.dataset.k = key;
+  $('#pausebox').innerHTML = `<div class="tut"><div class="big">⏸️</div><h2>Partita in pausa</h2><p>Messa in pausa da <b>${esc(pn(S.paused.by))}</b>. Timer, scommesse e bot sono fermi: nessuno perde tempo.</p>
+    <div class="btns"><button class="primary" id="resumeBtn">▶️ Riprendi la partita</button></div><button class="ghost" id="pauseChat">💬 Apri la chat</button></div>`;
+  $('#resumeBtn').onclick = () => act('resume');
+  $('#pauseChat').onclick = () => { o.classList.remove('on'); openDrawer('chat'); };
+}
+function speakChronicle() {
+  const nw = (S.news || []).slice(-6).map(n => n.msg);
+  const st = S.players.filter(p => p.alive).slice().sort((a, b) => b.territories - a.territories);
+  const lead = st.slice(0, 3).map((p, k) => `${k === 0 ? 'In testa' : k === 1 ? 'segue' : 'poi'} ${p.name} con ${p.territories} territori`).join(', ');
+  const parts = [`Cronaca di Eldoria, giro ${S.turnNo || 1}.`].concat(nw.length ? nw : ['Ancora nessuna impresa da raccontare.']).concat(lead ? [lead + '.'] : []);
+  if (S.event) parts.push(`Attenzione: ${S.event.name} minaccia il regno, restano ${S.event.roundsLeft} giri per fermarlo.`);
+  try { speechSynthesis.cancel(); } catch {}
+  parts.forEach(t => Narrator.say(t, { banner: false, prio: 3 }));
+  toast('🔊 Il cronista racconta…');
+}
+
 /* =========================================================================
    PROFILO, CORONE E ARMERIA
    ========================================================================= */
@@ -1614,7 +1728,7 @@ function renderDrawer() {
     }).join('')}</table><div class="muted">💰 = oro delle scommesse: si punta sulle battaglie degli altri mentre si aspetta.</div>`;
   } else if (tab === 'log') {
     const nw = (S.news || []).slice().reverse();
-    h = `<h3>📯 Cronaca di Eldoria</h3><div class="log">${nw.length ? nw.map(l => `<div style="border-left:3px solid var(--gold)">${esc(l.msg)}</div>`).join('') : '<div class="muted">Ancora nessuna impresa degna di nota.</div>'}</div>
+    h = `<div class="row" style="justify-content:space-between;align-items:center"><h3>📯 Cronaca di Eldoria</h3><button id="listenChron">🔊 Ascolta</button></div><div class="log">${nw.length ? nw.map(l => `<div style="border-left:3px solid var(--gold)">${esc(l.msg)}</div>`).join('') : '<div class="muted">Ancora nessuna impresa degna di nota.</div>'}</div>
       <details><summary class="muted" style="cursor:pointer;padding:6px 0">Diario dettagliato delle mosse</summary><div class="log">${S.log.slice().reverse().map(l => `<div>${esc(l.msg)}</div>`).join('')}</div></details>`;
   } else if (tab === 'opts') {
     const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -1625,6 +1739,7 @@ function renderDrawer() {
       <div class="box"><b>🔔 Notifiche "è il tuo turno"</b>
         <span class="muted">${pushOk ? (S.hasPush ? 'Attive su questo dispositivo: ti avvisiamo anche a schermo spento.' : 'Ricevi un avviso quando tocca a te, anche con il telefono bloccato.') : (isIOS ? 'Su iPhone funzionano solo dopo aver aggiunto il gioco alla schermata Home (Condividi ⬆️ → Aggiungi alla schermata Home).' : 'Questo browser non supporta le notifiche.')}</span>
         ${pushOk ? `<button id="oPush" ${S.hasPush ? '' : 'class="primary"'}>${S.hasPush ? 'Invia di nuovo l\'iscrizione' : 'Attiva le notifiche'}</button>` : ''}</div>
+      ${['setup', 'muster', 'turn'].includes(S.phase) ? `<div class="btns"><button id="oPause">⏸️ Metti in pausa</button>${isHost() ? '<button class="danger" id="oEnd">🏁 Termina ora</button>' : ''}</div>` : ''}
       <button id="oInstall">📲 Installa come app</button>
       <button id="oTut">📖 Come si gioca</button>
       <button id="oHome" class="ghost">🏠 Torna alla home (puoi rientrare)</button>
@@ -1634,10 +1749,13 @@ function renderDrawer() {
   if (tab === 'chat') { B.querySelectorAll('[data-dm]').forEach(b => b.onclick = () => { dmTo = b.dataset.dm || null; if (dmTo) dmUnread[dmTo] = 0; renderDrawer(); }); renderChatInto($('#chatlist')); const i = $('#chatin'); $('#chatsend').onclick = () => sendChat(i); i.onkeydown = e => { if (e.key === 'Enter') sendChat(i); }; B.querySelectorAll('[data-re]').forEach(b => b.onclick = () => sendChat(null, b.dataset.re)); B.scrollTop = B.scrollHeight; }
   B.querySelectorAll('[data-ci]').forEach(e => e.onclick = () => { const i = +e.dataset.ci; selCards = selCards.includes(i) ? selCards.filter(x => x !== i) : [...selCards, i].slice(-3); renderDrawer(); });
   if (tab === 'diplo') bindDiplomacy(B);
+  const lc = B.querySelector('#listenChron'); if (lc) lc.onclick = speakChronicle;
   const on = (id, f) => { const e = B.querySelector('#' + id); if (e) e.onclick = f; };
   on('trade', async () => { const r = await act('trade', { cards: selCards }); if (r.ok) { selCards = []; $('#drawer').classList.remove('on'); Audio.play('win'); } });
   on('forfeit', () => { if (confirm('Vuoi davvero abbandonare? Un bot prenderà il tuo posto.')) act('forfeit'); });
   on('oPush', enablePush);
+  on('oPause', () => { act('pause'); $('#drawer').classList.remove('on'); });
+  on('oEnd', () => { if (confirm('Terminare la partita adesso? Vince chi controlla più territori (a parità, più armate).')) { act('endGame'); $('#drawer').classList.remove('on'); } });
   on('oInstall', install);
   on('oTut', openTutorial);
   on('oHome', () => { location.href = location.pathname; });

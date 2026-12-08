@@ -1,7 +1,12 @@
 // Esegue un'azione di gioco per conto di un giocatore (umano o bot).
 'use strict';
+const ALWAYS = new Set(['pause', 'resume', 'forfeit']);
 function applyAction(g, me, a) {
+  if (g.paused && !ALWAYS.has(a.type)) return { ok: false, error: '⏸️ La partita è in pausa.' };
   switch (a.type) {
+    case 'pause': return g.pause(me);
+    case 'resume': return g.resume(me);
+    case 'fightEvent': return g.fightEvent(me, a.from);
     case 'placeSetup': return g.placeSetup(me, a.t, a.n);
     case 'unplaceSetup': return g.unplaceSetup(me, a.t);
     case 'confirmSetup': return g.confirmSetup(me);

@@ -7,7 +7,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const webpush = require('web-push');
 const compression = require('compression');
-const { Game, PACTS, FACTIONS, SHOP, AIR_RANGE, NAVAL_RANGE, getMap, MAP_LIST } = require('./src/game');
+const { Game, EVENTS, PACTS, FACTIONS, SHOP, AIR_RANGE, NAVAL_RANGE, getMap, MAP_LIST } = require('./src/game');
 const { botAction } = require('./src/bot');
 const { applyAction } = require('./src/actions');
 const store = require('./src/storage');
@@ -21,6 +21,7 @@ app.use(compression());
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders: (res, p) => { if (p.endsWith('sw.js') || p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
 app.get('/maps.json', (_req, res) => res.json(MAP_LIST));
 app.get('/pacts.json', (_req, res) => res.json(PACTS));
+app.get('/events.json', (_req, res) => res.json(EVENTS));
 app.get('/cosmetics.json', (_req, res) => res.json(profiles.COSMETICS));
 app.get('/maps/:id.json', (req, res) => res.json(getMap(req.params.id).MAP));
 app.get('/map.json', (_req, res) => res.json(getMap('eldoria').MAP));
@@ -113,6 +114,12 @@ function pushIfNeeded(room) {
     else if (w.why === 'setup') notify(room, p.id, 'Tocca a te schierare le armate.');
     else if (w.why === 'muster') notify(room, p.id, `Giro ${g.turnNo}: schiera i tuoi rinforzi!`);
     else notify(room, p.id, g.teamSim ? `Tocca alla tua squadra! (giro ${g.turnNo})` : `È il tuo turno! (giro ${g.turnNo})`);
+  }
+  // eventi straordinari: avvisa chi è colpito
+  if (g.event && !room.notified['ev' + g.event.id]) {
+    room.notified['ev' + g.event.id] = Date.now();
+    const hit = new Set(g.event.area.map(t => g.owner[t]));
+    for (const k of hit) { const p = g.players[k]; if (p && !p.bot) notify(room, p.id, `${g.event.icon} ${g.event.name} colpisce i tuoi territori! Difenditi nel tuo turno.`); }
   }
   // proposte di alleanza
   for (const pr of g.proposals || []) {
@@ -258,6 +265,7 @@ io.on('connection', socket => {
         case 'team': r = g.setTeam(a.playerId && isHost ? a.playerId : me, a.team); break;
         case 'settings': r = isHost ? g.updateSettings(a.settings || {}) : hostOnly(); break;
         case 'addBot': r = isHost ? g.addBot() : hostOnly(); break;
+        case 'endGame': r = isHost ? g.endNow(me) : hostOnly(); break;
         case 'start': r = isHost ? g.start() : hostOnly(); break;
         case 'kick': r = isHost && a.playerId !== me ? g.removePlayer(a.playerId) : hostOnly(); break;
         case 'leaveLobby': r = g.removePlayer(me);
@@ -347,7 +355,7 @@ function botDelay(a, g) {
 }
 function botStep(room) {
   const g = room.game;
-  if (['lobby', 'over'].includes(g.phase)) return false;
+  if (['lobby', 'over'].includes(g.phase) || g.paused) return false;
   const now = Date.now();
   // pilota automatico per chi è offline quando deve agire
   if (now - g.turnStartedAt > AUTOPILOT_MS) {

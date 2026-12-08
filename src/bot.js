@@ -149,6 +149,10 @@ function botAction(g, i) {
     if (tr) return { type: 'trade', cards: tr };
     return { type: 'reinforce', t: placementTarget(g, i), n: st.reinforce };
   }
+  if (st.phase === 'attack' && g.event && (st.evFights || 0) < 3) {
+    const t = g.event.area.filter(u => g.owner[u] === i && g.armies[u] >= 4).sort((a, b) => g.armies[b] - g.armies[a])[0];
+    if (t !== undefined) { st.evFights = (st.evFights || 0) + 1; return { type: 'fightEvent', from: t }; }
+  }
   if (st.phase === 'attack') {
     const dr = dragonChoice(g, i);
     if (dr !== null) return { type: 'dragon', to: dr };
