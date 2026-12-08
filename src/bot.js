@@ -60,7 +60,7 @@ function attackChoice(g, i) {
     for (const t of ADJ[f]) {
       if (!enemyOf(g, i, t)) continue;
       const a = g.armies[f] - 1, d = g.armies[t];
-      const ok = (a >= 3 && a >= d + 1) || (a >= 1 && d === 1 && a >= 2) || (a >= 2 * d + 1);
+      const ok = (a >= 3 && a >= d + 1) || (a >= 1 && d === 1 && a >= 2) || (a >= 2 * d + 1) || (g.turnNo > 20 && a >= 4 && a >= d);
       if (!ok) continue;
       let s = a - d * 1.2;
       const c = MAP.territories[t].continent;
