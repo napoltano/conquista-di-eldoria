@@ -143,6 +143,17 @@ function botAction(g, i) {
   if (!st || st.phase === 'done') return null;
   if (st.phase === 'battle') return myBattle && myBattle.stage === 'roll' ? { type: 'roll' } : null;
   if (st.phase === 'reinforce' && g.settings.shop && (p.items || {}).mago) return { type: 'mago', t: placementTarget(g, i) };
+  if (st.phase === 'attack' && g.settings.shop && (p.items || {}).ladro && !st.thiefUsed) {
+    let best = null, bs = -1;
+    g.owner.forEach((o, t) => {
+      if (o === i || o === undefined || g.ally(o, i) || g.allied(i, o)) return;
+      if (![...g.M.ADJ[t]].some(u => g.owner[u] === i)) return;
+      const s = (g.players[o].gold || 0) * 0.3 + (g.armies[t] === 1 && g.terrCount(o) > 1 ? 25 : 0) + (g.golems[t] !== undefined ? -10 : 0);
+      if (s > bs) { bs = s; best = t; }
+    });
+    if (best !== null && bs >= 12) return { type: 'thief', to: best };
+  }
+  if (st.phase === 'reinforce' && g.settings.shop && (p.gold || 0) >= 110 && !(p.items || {}).ladro && g.rnd() < 0.35) return { type: 'buy', item: 'ladro' };
   if (st.phase === 'reinforce' && g.settings.shop && (p.gold || 0) >= 70) return { type: 'buy', item: 'mago' };
   if (st.phase === 'reinforce') {
     const tr = bestTrade(p.cards, p.cards.length >= 5);

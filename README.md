@@ -42,6 +42,11 @@ Dal menu 🤝 si propone un patto a un altro giocatore (anche ai bot, che decido
 - Quando un patto pubblico viene stretto o reso pubblico suona la **tromba** e si srotola una **pergamena** per tutti; i firmatari vedono le loro condizioni (bonus e penalità). I patti segreti li vedono solo i due alleati.
 - **Pace di Eldoria** 🕊️: se restano almeno 3 giocatori e sono tutti alleati tra loro da almeno 3 giri, la partita finisce e vincono tutti insieme. L'host può cambiarla nella lobby (2 giocatori/2 giri, 4 giocatori/5 giri, oppure disattivata).
 
+### Ricchezze dei giocatori e Carta Ladro 🦹
+- In alto, sotto la barra del turno, c'è una striscia con **tutti i giocatori**: simbolo, 💰 oro, 🏰 territori, ⚔️ armate, 🃏 carte e truppe speciali. Chi sta giocando è illuminato.
+- Tocca un giocatore per vedere la sua scheda: continenti, proprietà, territori più forti (tocca per andarci sulla mappa).
+- **Carta Ladro** (bottega, 45 oro): nel tuo turno mandi un ladro in un territorio nemico confinante. Riesce 2 volte su 3 (meno se c'è un golem): ruba il 30% dell'oro della vittima (massimo 80) e una sua proprietà a caso (carta, truppa, drago o il golem di guardia). Se il territorio ha 1 sola armata, a volte il ladro si prende anche quello. Se viene preso, la vittima incassa 15 oro di taglia. Un ladro per turno; derubare un alleato è tradimento.
+
 ### Eventi straordinari 🐙🌋
 Dal secondo giro, all'inizio di ogni turno c'è il **5%** di probabilità che arrivi un evento (si può disattivare nella lobby):
 - 🐙 **Kraken** – colpisce le coste e affonda i galeoni in mare

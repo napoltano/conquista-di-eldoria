@@ -19,6 +19,7 @@ function applyAction(g, me, a) {
     case 'buy': return g.buy(me, a.item);
     case 'mago': return g.useMago(me, a.t);
     case 'golem': return g.useGolem(me, a.t);
+    case 'thief': return g.thief(me, a.to);
     case 'air': return g.airStrike(me, a.from, a.to);
     case 'autoPlace': return g.autoPlace(me);
     case 'propose': return g.propose(me, a.to, a.pact);

@@ -101,6 +101,8 @@ const Audio = (() => {
       o.type = 'sawtooth'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(70, t + 1.3); lfo.frequency.value = 18; lg.gain.value = 0.5; lfo.connect(lg); lg.connect(g.gain);
       f.type = 'lowpass'; f.frequency.value = 900; o.connect(f); f.connect(g); g.connect(master); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.15); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
       o.start(t); lfo.start(t); o.stop(t + 1.5); lfo.stop(t + 1.5); const h = noise(t + 0.6, 1.0, 2500, 0.3, 0.5); h.frequency.exponentialRampToValueAtTime(800, t + 1.5); },
+    thief() { const t = ctx.currentTime; [0, 0.18, 0.36].forEach((d, k) => { tone(midi(62 - k * 3), t + d, 0.12, 'triangle', 0.08); noise(t + d, 0.06, 3000, 0.05, 2); }); tone(midi(86), t + 0.6, 0.25, 'sine', 0.05); tone(midi(91), t + 0.7, 0.35, 'sine', 0.05); },
+    caught() { const t = ctx.currentTime; for (let k = 0; k < 6; k++) tone(k % 2 ? 660 : 880, t + k * 0.16, 0.14, 'square', 0.05); },
     magic() { const t = ctx.currentTime; [72, 76, 79, 84, 88, 91].forEach((n, k) => { tone(midi(n), t + k * 0.07, 0.6, 'sine', 0.06); tone(midi(n) * 1.007, t + k * 0.07, 0.6, 'sine', 0.04); }); noise(t, 0.8, 7000, 0.05, 2); },
     stone() { const t = ctx.currentTime; const o = tone(60, t, 0.5, 'triangle', 0.5); o.frequency.exponentialRampToValueAtTime(30, t + 0.4); noise(t, 0.3, 250, 0.4, 0.8); noise(t + 0.08, 0.25, 1200, 0.15, 1.5); },
     gong() { const t = ctx.currentTime; [[98, .3], [147, .15], [196, .12], [261, .08], [311, .06]].forEach(([f, a]) => tone(f, t, 3.2, 'sine', a)); noise(t, 0.2, 400, 0.15, 1); },
@@ -585,6 +587,7 @@ function specialTargets() {
   if (special === 'event') { if (S.event) S.event.area.forEach(t => S.owner[t] === S.me && S.armies[t] >= 2 && out.add(t)); }
   else if (special === 'golem' || special === 'mago') S.owner.forEach((o, t) => o === S.me && (special !== 'golem' || !S.golems[t]) && out.add(t));
   else if (special === 'dragon') S.owner.forEach((o, t) => { if (enemy(t) && [...ADJ[t]].some(mine) && S.armies[t] >= 2) out.add(t); });
+  else if (special === 'thief') S.owner.forEach((o, t) => { if (o !== S.me && S.players[o] && S.players[o].alive && [...ADJ[t]].some(mine)) out.add(t); });
   else if (special === 'air') {
     if (sel.src === null) S.owner.forEach((o, t) => o === S.me && out.add(t));
     else S.owner.forEach((o, t) => { if (enemy(t) && tdist(sel.src, t) <= SHOPDEF.air) out.add(t); });
@@ -596,6 +599,11 @@ function specialTargets() {
 }
 async function onSpecial(t) {
   const ok = specialTargets().has(t);
+  if (special === 'thief') {
+    if (!ok) return toast('Scegli un territorio nemico confinante con uno dei tuoi.');
+    if (allyWith(S.owner[t]) && !confirm(`${pn(S.owner[t])} è tuo alleato: derubarlo rompe il patto. Vuoi tradirlo?`)) return;
+    special = null; await act('thief', { to: t }); render(); return;
+  }
   if (special === 'event') { if (!ok) return toast('Scegli un tuo territorio colpito con almeno 2 armate.'); special = null; await act('fightEvent', { from: t }); render(); return; }
   if (special === 'golem' || special === 'mago' || special === 'dragon') {
     if (!ok) return toast(special === 'dragon' ? 'Scegli un nemico confinante con almeno 2 armate.' : 'Scegli un tuo territorio.');
@@ -637,7 +645,7 @@ function render() {
   if (S.phase === 'lobby') return renderLobby();
   if (loadedMap !== (S.mapId || 'eldoria')) { ensureMap(S.mapId); if (!$('#game').classList.contains('on')) show('game'); return; }
   if (!$('#game').classList.contains('on')) { show('game'); hideOverlays(); focusMap(); maybeFirstTutorial(); }
-  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); allianceUpdate(); drawEventZone(); eventFx(); renderPause(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
+  renderMap(); renderEmblems(); drawGhosts(); renderPlan(); applyPlanIfNeeded(); renderTop(); renderStrip(); renderPanel(); renderDrawer(); renderDefend(); renderOver(); runFx(); specialFx(); battleCamera(); allianceUpdate(); drawEventZone(); eventFx(); thiefFx(); renderPause(); runNews(); saveSeen(); if ($('#shop').classList.contains('on')) renderShop();
 }
 function hideOverlays() { $('#over').classList.remove('on'); $('#defend').classList.remove('on'); }
 
@@ -801,6 +809,7 @@ function specialsHtml() {
   if (['reinforce', 'attack', 'fortify', 'muster'].includes(ph)) {
     if (it.golem) b.push(`<button class="spec" data-sp="golem">🗿 Golem <small>${it.golem}</small></button>`);
     if (it.mago) b.push(`<button class="spec" data-sp="mago">🧙 Mago <small>${it.mago}</small></button>`);
+    if (it.ladro && ph !== 'muster' && !(st && st.thiefUsed)) b.push(`<button class="spec" data-sp="thief">🦹 Ladro <small>${it.ladro}</small></button>`);
   }
   if (S.settings.shop) b.push(`<button class="spec ghost" id="openshop">🏪 Bottega <small>💰${m.gold}</small></button>`);
   return b.length ? `<div class="specbar">${b.join('')}</div>` : '';
@@ -812,6 +821,7 @@ const SPEC_HELP = {
   dragon: () => '🐉 Tocca un territorio nemico confinante: il drago brucerà metà delle sue armate (max 5).',
   golem: () => '🗿 Tocca un tuo territorio: il golem lo difenderà (+1 al dado più alto in difesa).',
   mago: () => '🧙 Tocca un tuo territorio: il mago evoca 4 armate.',
+  thief: () => '🦹 Tocca un territorio nemico confinante: il ladro ruba oro e una proprietà (a volte anche il territorio, se ha 1 armata).',
 };
 function battleHtml() {
   const bts = S.battles || [];
@@ -1102,6 +1112,8 @@ const NARR = {
   repelled: ['{t} resiste! {d} respinge {a}.', 'Muro di scudi a {t}: {a} deve ritirarsi.', '{d} tiene la posizione: l\'assalto di {a} si infrange su {t}.'],
   bloody: ['Scambio sanguinoso a {t}: cadono soldati da entrambe le parti.', 'A {t} la battaglia infuria, nessuno cede.'],
   disaster: ['Disfatta per {a}! {n} soldati perduti sotto le mura di {t}.', 'Un disastro per {a}: {t} è un cimitero di armate.'],
+  thief: ['Un ladro di {a} sgattaiola a {t} e deruba {d}!', 'Mani leste a {t}: {a} alleggerisce i forzieri di {d}!'],
+  caught: ['Al ladro! La guardia di {d} cattura la spia di {a} a {t}!'],
   air: ['I grifoni di {a} piombano su {t}!', 'Ombre nel cielo: i grifoni di {a} bombardano {t}!'],
   airShot: ['La contraerea di {t} abbatte i grifoni di {a}!'],
   mago: ['Il mago di {a} evoca nuove armate a {t}!', 'Lampi e scintille: rinforzi magici per {a} a {t}!'],
@@ -1876,3 +1888,83 @@ socket.on('state', st => {
 socket.on('disconnect', () => toast('Connessione persa, riconnessione…', 4000));
 
 // la mappa si carica quando arriva lo stato (ogni partita può avere la sua)
+
+/* =========================================================================
+   STRISCIA DEI GIOCATORI (simbolo, ricchezze, proprietà) E LADRO
+   ========================================================================= */
+function pIcon(p, size = 26) {
+  const f = p.faction && FACTIONS[p.faction];
+  const sym = (p.look && p.look.emblem) || (f ? f.icon : '');
+  return `<svg viewBox="-20 -20 40 40" width="${size}" height="${size}"><path d="${shapePath((p.look || {}).shape || 'cerchio', 0, 0, 15)}" fill="${COLORS[p.color]}" stroke="#fffc" stroke-width="1.6"/><text y="6" font-size="16" text-anchor="middle">${esc(sym)}</text></svg>`;
+}
+function propsOf(p, i) {
+  const it = p.items || {}, out = [];
+  for (const [k, x] of Object.entries(SHOPDEF.items || {})) { const n = k === 'drago' ? p.dragons || 0 : it[k] || 0; if (n) out.push([x.icon, n, x.name]); }
+  const gl = Object.values(S.golems || {}).filter(o => o === i).length;
+  if (gl) out.push(['🏯', gl, 'Golem a guardia']);
+  return out;
+}
+function renderStrip() {
+  const el = $('#pstrip'); if (!el) return;
+  if (!S.owner || S.phase === 'lobby') { el.innerHTML = ''; return; }
+  const act0 = S.phase === 'turn' ? (S.active || []) : [S.current];
+  const order = S.players.map((p, i) => i).filter(i => !S.players[i].left || S.players[i].alive);
+  const html = order.map(i => {
+    const p = S.players[i], on = act0.includes(i) && S.phase === 'turn';
+    const pr = propsOf(p, i).slice(0, 3).map(([ic, n]) => `${ic}${n > 1 ? n : ''}`).join('');
+    return `<button class="pchip${on ? ' on' : ''}${p.alive ? '' : ' dead'}${i === S.me ? ' me' : ''}" data-pc="${i}" style="--c:${COLORS[p.color]}">${pIcon(p, 24)}<span class="pc-t"><b>${esc(p.name.slice(0, 9))}</b><span>💰${p.gold}${S.settings.shop ? '' : ''} · 🏰${p.territories} · ⚔️${p.armies}${p.cards ? ' · 🃏' + p.cards : ''}${pr ? ' · ' + pr : ''}</span></span></button>`;
+  }).join('');
+  if (el.dataset.h === html) return; el.dataset.h = html; el.innerHTML = html;
+  el.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => openPCard(+b.dataset.pc));
+}
+function openPCard(i) {
+  const p = S.players[i]; if (!p) return;
+  const f = p.faction && FACTIONS[p.faction];
+  const conts = (MAP.continents || []).filter(c => c.territories.every(t => S.owner[t] === i)).map(c => c.name);
+  const props = propsOf(p, i);
+  const myT = MY(), canThief = i !== S.me && p.alive && (me().items || {}).ladro && myT && ['reinforce', 'attack', 'fortify'].includes(myT.phase) && !myT.thiefUsed;
+  const terrs = S.owner.map((o, t) => o === i ? t : -1).filter(t => t >= 0).sort((a, b) => S.armies[b] - S.armies[a]);
+  $('#pcardbox').innerHTML = `<div class="row" style="align-items:center;gap:10px">${pIcon(p, 44)}<div style="flex:1"><h2 style="margin:0">${esc(p.name)}${i === S.me ? ' <span class="muted">(tu)</span>' : ''}</h2><div class="muted">${f ? f.icon + ' ' + esc(f.name) : ''}${p.team ? ' · Squadra ' + p.team : ''}${p.alive ? '' : ' · ☠️ eliminato'}${allyWith(i) ? ' · 🤝 alleato' : ''}</div></div><button class="ghost" id="pcX" style="padding:6px 12px">✕</button></div>
+    <div class="pstats"><div><b>💰 ${p.gold}</b><span>oro</span></div><div><b>🏰 ${p.territories}</b><span>territori</span></div><div><b>⚔️ ${p.armies}</b><span>armate</span></div><div><b>🃏 ${p.cards}</b><span>carte</span></div></div>
+    ${conts.length ? `<div class="muted">👑 Continenti: <b>${conts.map(esc).join(', ')}</b></div>` : ''}
+    <div><b>Proprietà</b><div class="props">${props.length ? props.map(([ic, n, nm]) => `<span class="tag">${ic} ${esc(nm)} ×${n}</span>`).join('') : '<span class="muted">Nessuna truppa speciale.</span>'}</div></div>
+    <div><b>Territori più forti</b><div class="props">${terrs.slice(0, 6).map(t => `<span class="tag" data-goto="${t}">${esc(tname(t))} · ${S.armies[t]}</span>`).join('') || '<span class="muted">—</span>'}</div></div>
+    ${canThief ? `<button class="danger" id="pcThief">🦹 Manda un ladro da ${esc(p.name)}</button>` : i !== S.me && p.alive && S.settings.shop ? `<div class="muted">🦹 Con una Carta Ladro (bottega, 💰${(SHOPDEF.items.ladro || {}).price || 45}) puoi derubarlo durante il tuo turno.</div>` : ''}`;
+  $('#pcard').classList.add('on');
+  $('#pcX').onclick = () => $('#pcard').classList.remove('on');
+  $('#pcardbox').querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { $('#pcard').classList.remove('on'); const T = MAP.territories[+b.dataset.goto]; zoomToBox(T.x - 160, T.y - 120, T.x + 160, T.y + 120); });
+  const tb = $('#pcThief');
+  if (tb) tb.onclick = () => {
+    $('#pcard').classList.remove('on');
+    special = 'thief'; dragonMode = false; sel = { src: null, tgt: null };
+    const ts = [...specialTargets()].filter(t => S.owner[t] === i);
+    if (!ts.length) { special = null; return toast(`Nessun territorio di ${p.name} confina con i tuoi.`); }
+    const xs = ts.map(t => MAP.territories[t]);
+    zoomToBox(Math.min(...xs.map(T => T.x)) - 120, Math.min(...xs.map(T => T.y)) - 100, Math.max(...xs.map(T => T.x)) + 120, Math.max(...xs.map(T => T.y)) + 100);
+    render();
+  };
+}
+let seenThief = 0;
+function thiefFx() {
+  const x = S.lastThief; if (!x || x.at === seenThief) return;
+  const fresh = Date.now() - (x.at - (S.serverNow - S._recv)) < 6000;
+  if (seenThief && fresh) {
+    const v = { a: pn(x.by), d: pn(x.victim), t: tname(x.to) };
+    if (x.ok) {
+      Audio.play('thief'); sparks(x.to, '#ffd54f', 14);
+      if (x.gold) floatText(x.to, `🦹 −${x.gold}💰`, '#ffd54f');
+      if (x.loot) setTimeout(() => floatText(x.to, `${x.loot.icon} rubato`, '#ffe082', -34), 600);
+      if (x.territory) setTimeout(() => { floatText(x.to, '🚩 tuo!'.replace('tuo', x.by === S.me ? 'tuo' : pn(x.by)), '#fff', -64); burst(x.to, COLORS[S.players[x.by].color]); }, 1100);
+      Narrator.say(fill(pickL(NARR.thief), v), { prio: 1, voice: x.by !== S.me });
+      if (x.victim === S.me) { vib([80, 60, 80]); toast(`🦹 ${pn(x.by)} ti ha derubato a ${tname(x.to)}: −${x.gold} oro${x.loot ? ', ' + x.loot.name : ''}${x.territory ? ' e il territorio!' : ''}`, 4500); if (prefs.autoCam !== false) { const T = MAP.territories[x.to]; zoomToBox(T.x - 180, T.y - 130, T.x + 180, T.y + 130); } }
+      if (x.by === S.me) toast(`🦹 Colpo riuscito! +${x.gold} oro${x.loot ? ' · ' + x.loot.icon + ' ' + x.loot.name : ''}${x.territory ? ' · e il territorio è tuo!' : ''}`, 4000);
+    } else {
+      Audio.play('caught'); floatText(x.to, '🚨 Preso!', '#ff8a80');
+      Narrator.say(fill(pickL(NARR.caught), v), { prio: 1 });
+      if (x.by === S.me) toast(`🚨 Il tuo ladro è stato catturato! ${pn(x.victim)} incassa ${x.bounty} oro di taglia.`, 4000);
+      if (x.victim === S.me) toast(`🚨 Hai catturato il ladro di ${pn(x.by)}: +${x.bounty} oro!`, 4000);
+    }
+    const chip = document.querySelector(`[data-pc="${x.victim}"]`); if (chip) { chip.classList.remove('robbed'); void chip.offsetWidth; chip.classList.add('robbed'); }
+  }
+  seenThief = x.at || 1;
+}

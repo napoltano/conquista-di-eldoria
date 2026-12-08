@@ -124,6 +124,7 @@ const SHOP = {
   drago:   { name: 'Drago', icon: '🐉', price: 90, desc: 'Brucia metà delle armate (max 5) di un territorio nemico confinante.' },
   golem:   { name: 'Golem di pietra', icon: '🗿', price: 40, desc: 'Piazzalo su un tuo territorio: in difesa il dado più alto vale +1 finché non viene conquistato.' },
   mago:    { name: 'Mago', icon: '🧙', price: 30, desc: '+4 armate subito su un tuo territorio.' },
+  ladro:   { name: 'Carta Ladro', icon: '🦹', price: 45, desc: 'Infiltra un ladro in un territorio nemico confinante: ruba il 30% dell\'oro del proprietario e una sua proprietà (carta, truppa o golem). Se il territorio ha 1 sola armata, a volte il ladro si prende anche quello. Riesce 2 volte su 3 (meno se c\'è un golem); se viene preso, la vittima incassa la taglia.' },
 };
 const AIR_RANGE = 340, NAVAL_RANGE = 420;
 const PACTS = {
@@ -147,6 +148,7 @@ const NEWS = {
     '👑 {c} si inginocchia: ora è interamente di {p}.',
   ],
   lostContinent: ['🏚️ {c} sfugge al controllo di {p}: il regno è di nuovo conteso.', '🏚️ Crepe nel dominio di {p}: {c} non è più suo.'],
+  thief: ['🦹 Colpo grosso a {t}: il ladro di {p} svuota i forzieri di {d}!', '🦹 Nella notte, a {t}, un\'ombra di {p} deruba {d}. Le guardie dormivano.'],
   eliminated: ['☠️ La casata di {d} è caduta per mano di {p}. Eldoria non la dimenticherà.', '☠️ L\'ultimo vessillo di {d} brucia: {p} ha spazzato via un rivale.'],
   bigBattle: ['⚔️ Battaglia epica a {t}: {n} soldati caduti sul campo!', '⚔️ Il sangue scorre a fiumi a {t}: {n} caduti in un solo assalto.'],
   underdog: ['😱 Impresa leggendaria! {p} strappa {t} a {d} contro ogni pronostico.', '😱 Davide batte Golia: {p} conquista {t} con un pugno di uomini.'],
@@ -713,6 +715,52 @@ class Game {
     this.lastSpecial = { kind: 'golem', to: t, by: i, at: Date.now() };
     this.addLog(`🗿 ${p.name} piazza un golem di pietra a ${this.tn(t)}.`);
     this.bump(); return { ok: true };
+  }
+  thief(id, to) {
+    const [i, st] = this.myTp(id);
+    if (!st || !['reinforce', 'attack', 'fortify'].includes(st.phase)) return this.err('Il ladro agisce durante il tuo turno.');
+    const p = this.players[i];
+    if (!p.items.ladro) return this.err('Non hai carte Ladro: comprale in bottega.');
+    if (st.thiefUsed) return this.err('Hai già mandato un ladro in questo turno.');
+    const v = this.owner[to];
+    if (v === undefined || v === i || this.ally(v, i) && this.settings.teams) return this.err('Scegli un territorio nemico.');
+    if (![...this.M.ADJ[to]].some(u => this.owner[u] === i)) return this.err('Il ladro parte da un tuo territorio confinante.');
+    if (this.allied(i, v)) this.betray(i, v);
+    p.items.ladro--; st.thiefUsed = true;
+    const vp = this.players[v];
+    const guarded = this.golems && this.golems[to] !== undefined;
+    const ok = this.rnd() < (guarded ? 0.45 : 0.67);
+    const res = { by: i, victim: v, to, ok, gold: 0, loot: null, territory: false, at: Date.now() };
+    if (!ok) {
+      vp.gold = (vp.gold || 0) + 15; res.bounty = 15;
+      this.addLog(`🚨 Il ladro di ${p.name} viene catturato a ${this.tn(to)}! ${vp.name} incassa la taglia di 15 oro.`);
+    } else {
+      const g = Math.min(80, Math.floor((vp.gold || 0) * 0.3));
+      vp.gold = (vp.gold || 0) - g; p.gold = (p.gold || 0) + g; res.gold = g;
+      // una proprietà a caso: carta, truppa della bottega, drago o il golem del territorio
+      const pool = [];
+      if (vp.cards.length) pool.push('card');
+      for (const [k, n] of Object.entries(vp.items || {})) if (n > 0) pool.push('item:' + k);
+      if (vp.dragons) pool.push('drago');
+      if (guarded) pool.push('golem');
+      if (pool.length) {
+        const pick = pool[Math.floor(this.rnd() * pool.length)];
+        if (pick === 'card') { const c = vp.cards.splice(Math.floor(this.rnd() * vp.cards.length), 1)[0]; p.cards.push(c); res.loot = { kind: 'card', icon: '🃏', name: 'una carta territorio' }; }
+        else if (pick === 'drago') { vp.dragons--; p.dragons = (p.dragons || 0) + 1; res.loot = { kind: 'drago', icon: '🐉', name: 'un drago' }; }
+        else if (pick === 'golem') { delete this.golems[to]; p.items.golem = (p.items.golem || 0) + 1; res.loot = { kind: 'golem', icon: '🗿', name: 'il golem di guardia' }; }
+        else { const k = pick.slice(5); vp.items[k]--; p.items[k] = (p.items[k] || 0) + 1; res.loot = { kind: k, icon: SHOP[k].icon, name: SHOP[k].name }; }
+      }
+      // territorio sguarnito: il ladro alza la tua bandiera
+      if (this.armies[to] === 1 && this.terrCount(v) > 1 && this.rnd() < 0.4) {
+        this.owner[to] = i; res.territory = true;
+        if (this.golems && this.golems[to] !== undefined) delete this.golems[to];
+      }
+      this.addLog(`🦹 Il ladro di ${p.name} colpisce ${vp.name} a ${this.tn(to)}: ${g} oro${res.loot ? ' e ' + res.loot.name : ''}${res.territory ? ', e si prende pure il territorio!' : '.'}`);
+      if (g >= 40 || res.territory) this.addNews('thief', { p: p.name, d: vp.name, t: this.tn(to), g });
+    }
+    this.lastThief = res;
+    if (res.territory) this.checkWin(i);
+    this.bump(); return { ok: true, thief: res };
   }
   airStrike(id, from, to) {
     const [i, st] = this.myTp(id);
@@ -1405,7 +1453,7 @@ class Game {
       owner: this.owner, armies: this.armies,
       lastAttack: this.lastAttack, lastMove: this.lastMove, lastDragon: this.lastDragon, conquests: this.conquests || [],
       battles: this.battles || [], timeLeft: this.timeLeft(), golems: this.golems || {},
-      lastAir: this.lastAir, lastSpecial: this.lastSpecial, lastAutoPlace: this.lastAutoPlace,
+      lastAir: this.lastAir, lastThief: this.lastThief, lastSpecial: this.lastSpecial, lastAutoPlace: this.lastAutoPlace,
       setupCap: this.phase === 'setup' && this.settings.placement === 'turni' ? Math.min(3, this.pendingAtRoundStart) - this.placedThisRound : null,
       winner: this.winner ?? null, winnerTeam: this.winnerTeam ?? null,
       targets: territoryTargets(Math.max(2, this.players.length), this.M.N),
